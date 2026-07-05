@@ -120,7 +120,7 @@ export default function Chat() {
             }`}
           >
             {opp.bot_paused
-              ? `⏸️ Bot pausado${opp.paused_reason === 'humano_escribiendo' ? ' (escribiendo)' : ''} — reactivar`
+              ? `${opp.paused_reason === 'seguridad' ? '🚫 Bloqueado por seguridad' : `⏸️ Bot pausado${opp.paused_reason === 'humano_escribiendo' ? ' (escribiendo)' : ''}`} — reactivar`
               : '🤖 IA activa — pausar'}
           </button>
         </div>

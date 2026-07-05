@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
+import { MODULES, BOT_PERMISSION_LABELS, parseModulesConfig } from '../modules';
 
 const CREDENTIAL_FIELDS = [
   { key: 'whatsapp_phone_number_id', label: 'Phone Number ID' },
@@ -11,6 +12,7 @@ const CREDENTIAL_FIELDS = [
   { key: 'groq_api_key', label: 'Groq API Key', secret: true },
   { key: 'groq_chat_model', label: 'Modelo de chat (Groq)' },
   { key: 'groq_whisper_model', label: 'Modelo de transcripción (Groq)' },
+  { key: 'groq_guard_model', label: 'Modelo del filtro de seguridad (Groq)' },
 ];
 
 function Field({ field, value, onChange }) {
@@ -39,18 +41,91 @@ function Field({ field, value, onChange }) {
   );
 }
 
+function ModulesSection({ config, onChange }) {
+  const setModule = (id, patch) => {
+    onChange({ ...config, [id]: { ...config[id], ...patch } });
+  };
+  return (
+    <section className="bg-white rounded-xl shadow-sm p-5 lg:col-span-2">
+      <h3 className="font-semibold mb-1">Módulos</h3>
+      <p className="text-xs text-slate-500 mb-4">
+        Un módulo desactivado desaparece del menú lateral y el bot pierde todo acceso a él.
+        El permiso del bot controla qué puede hacer la IA con la información de cada módulo.
+      </p>
+      <div className="divide-y">
+        {MODULES.map((m) => {
+          const conf = config[m.id] || { enabled: true };
+          return (
+            <div key={m.id} className="py-3 flex items-center gap-4 flex-wrap">
+              <span className="w-40 font-medium text-sm">
+                {m.icon} {m.label}
+              </span>
+              <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={conf.enabled !== false}
+                  onChange={(e) => setModule(m.id, { enabled: e.target.checked })}
+                />
+                <span className={conf.enabled !== false ? 'text-green-700 font-semibold' : 'text-slate-400'}>
+                  {conf.enabled !== false ? 'Activado' : 'Desactivado'}
+                </span>
+              </label>
+              {m.botOptions && (
+                <div className="flex items-center gap-2 ml-auto">
+                  <span className="text-xs text-slate-500">Permiso del bot:</span>
+                  <select
+                    value={conf.bot || 'none'}
+                    disabled={conf.enabled === false}
+                    onChange={(e) => setModule(m.id, { bot: e.target.value })}
+                    className="border rounded-lg px-2 py-1.5 text-xs bg-white disabled:opacity-40"
+                  >
+                    {m.botOptions.map((opt) => (
+                      <option key={opt} value={opt}>{BOT_PERMISSION_LABELS[opt]}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {!m.botOptions && m.botFixed && (
+                <div className="flex items-center gap-2 ml-auto" title="El bot crea y actualiza oportunidades como parte del flujo de mensajes; este acceso no se puede desactivar.">
+                  <span className="text-xs text-slate-500">Permiso del bot:</span>
+                  <span className="text-xs font-semibold bg-slate-100 text-slate-600 px-2 py-1.5 rounded-lg">
+                    🔒 {BOT_PERMISSION_LABELS[m.botFixed]} (fijo)
+                  </span>
+                </div>
+              )}
+              {!m.botOptions && !m.botFixed && (
+                <span className="text-xs text-slate-300 ml-auto">El bot no usa este módulo</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export default function Settings() {
   const [values, setValues] = useState(null);
+  const [modulesConf, setModulesConf] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.settings().then(setValues);
+    api.settings().then((s) => {
+      setValues(s);
+      setModulesConf(parseModulesConfig(s.modules_config));
+    });
   }, []);
 
   const onChange = (key, value) => {
     setValues((prev) => ({ ...prev, [key]: value }));
+    setSaved(false);
+  };
+
+  const onModulesChange = (conf) => {
+    setModulesConf(conf);
+    setValues((prev) => ({ ...prev, modules_config: JSON.stringify(conf) }));
     setSaved(false);
   };
 
@@ -86,6 +161,7 @@ export default function Settings() {
         </div>
       </header>
       <div className="flex-1 overflow-y-auto p-6 grid gap-6 lg:grid-cols-2">
+        {modulesConf && <ModulesSection config={modulesConf} onChange={onModulesChange} />}
         <section className="bg-white rounded-xl shadow-sm p-5 space-y-4">
           <h3 className="font-semibold">Credenciales (Meta y Groq)</h3>
           <p className="text-xs text-slate-500">

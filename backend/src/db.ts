@@ -10,6 +10,10 @@ CREATE TABLE IF NOT EXISTS contacts (
   id SERIAL PRIMARY KEY,
   wa_id TEXT UNIQUE NOT NULL,
   name TEXT,
+  email TEXT DEFAULT '',
+  company TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  custom_fields JSONB NOT NULL DEFAULT '{}',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -38,7 +42,8 @@ CREATE TABLE IF NOT EXISTS bot_status (
   contact_id INTEGER PRIMARY KEY REFERENCES contacts(id) ON DELETE CASCADE,
   is_paused BOOLEAN NOT NULL DEFAULT false,
   paused_reason TEXT,
-  last_human_message_at TIMESTAMPTZ
+  last_human_message_at TIMESTAMPTZ,
+  injection_attempts INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -78,6 +83,38 @@ CREATE TABLE IF NOT EXISTS projects (
   finished_at TIMESTAMPTZ
 );
 
+CREATE TABLE IF NOT EXISTS stock_items (
+  id SERIAL PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('servicio','producto')),
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  price NUMERIC(12,2),
+  stock_qty INTEGER,
+  discount TEXT DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS combos (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  price NUMERIC(12,2),
+  limited_time BOOLEAN NOT NULL DEFAULT false,
+  expires_at TIMESTAMPTZ,
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS combo_items (
+  combo_id INTEGER NOT NULL REFERENCES combos(id) ON DELETE CASCADE,
+  item_id INTEGER NOT NULL REFERENCES stock_items(id) ON DELETE CASCADE,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (combo_id, item_id)
+);
+
 CREATE TABLE IF NOT EXISTS module_events (
   id SERIAL PRIMARY KEY,
   module TEXT NOT NULL,
@@ -106,6 +143,14 @@ export async function migrate(): Promise<void> {
     }
   }
   await pool.query(SCHEMA);
+  // Migraciones aditivas para bases de datos ya creadas.
+  await pool.query(
+    'ALTER TABLE bot_status ADD COLUMN IF NOT EXISTS injection_attempts INTEGER NOT NULL DEFAULT 0'
+  );
+  await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS email TEXT DEFAULT ''`);
+  await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS company TEXT DEFAULT ''`);
+  await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT ''`);
+  await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS custom_fields JSONB NOT NULL DEFAULT '{}'`);
 }
 
 export async function seedAdmin(): Promise<void> {

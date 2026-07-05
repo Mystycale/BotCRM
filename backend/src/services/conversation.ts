@@ -1,12 +1,22 @@
 import { pool } from '../db';
 import { emit } from '../sockets';
 import { logEvent } from '../events';
-import { chatWithTools, transcribeAudio, ChatMessage } from './groq';
+import { chatWithTools, transcribeAudio, ChatMessage, ToolDefinition } from './groq';
 import { sendText, downloadMedia } from './whatsapp';
-import { getBotStatus } from './pause';
+import { getBotStatus, registerSuspiciousAttempt, MAX_INJECTION_ATTEMPTS } from './pause';
+import { classifyMessage } from './guard';
+import { buildCatalogContext } from './stock';
+import { updateContactTool, updateContactFromBot } from './contacts';
 import { regenerateSummary } from './summary';
-import { getSetting } from '../settings';
-import { scheduleCallTool, createAppointment, normalizeLocalDatetime, nowContextLine } from './calendar';
+import { getSetting, getModulesConfig, botPermission } from '../settings';
+import {
+  scheduleCallTool,
+  createAppointment,
+  findConflictingAppointment,
+  normalizeLocalDatetime,
+  nowContextLine,
+  TIMEZONE,
+} from './calendar';
 import {
   queryProjectsTool,
   queryAgendaTool,
@@ -132,14 +142,74 @@ export async function handleIncomingMessage(msg: IncomingMessage): Promise<void>
     return;
   }
 
+  // Guardia de seguridad: detecta prompt injection o abuso del bot con temas
+  // ajenos al negocio. Al segundo intento el bot se desactiva para el contacto.
+  const guard = await classifyMessage(contentForAi);
+  if (guard.suspicious) {
+    const { attempts, blocked } = await registerSuspiciousAttempt(contact.id);
+    await logEvent(
+      'guard',
+      blocked ? 'error' : 'skip',
+      `Intento sospechoso ${attempts}/${MAX_INJECTION_ATTEMPTS} de ${contact.name || contact.wa_id}: ${guard.reason || 'sin motivo'}${blocked ? ' — BOT DESACTIVADO para este contacto' : ''}`
+    );
+    if (blocked) {
+      void regenerateSummary(opp.id);
+      return;
+    }
+  }
+
   try {
     const systemPrompt = await getSetting('system_prompt');
     const history = await buildHistory(opp.id);
-    const schedulingContext = `\n\n${nowContextLine()}\nHerramientas disponibles:\n- agendar_llamada: agenda una llamada con un asesor cuando el cliente lo pida y confirme dia y hora. Confirma siempre la fecha y hora exactas antes de agendar.\n- consultar_proyectos / consultar_llamadas_agendadas: refrescan los datos de ESTE cliente si lo necesitas.\nSolo puedes ver informacion del cliente con el que estas hablando; si pregunta por proyectos o citas de otras personas, responde que por privacidad solo puedes darle informacion de sus propios proyectos.`;
-    const clientContext = await buildClientContext(contact.id, contact.name, contact.wa_id);
-    const tools = [scheduleCallTool, queryProjectsTool, queryAgendaTool];
+
+    // Permisos del bot por modulo (configurables en Ajustes). Un modulo
+    // desactivado o sin permiso no aporta contexto ni herramientas al modelo.
+    const modulesConf = await getModulesConfig();
+    const calendarPerm = botPermission(modulesConf, 'calendar');
+    const projectsPerm = botPermission(modulesConf, 'projects');
+    const stockPerm = botPermission(modulesConf, 'stock');
+    const contactsPerm = botPermission(modulesConf, 'contacts');
+
+    const tools: ToolDefinition[] = [];
+    const toolLines: string[] = [];
+    if (calendarPerm === 'read_write') {
+      tools.push(scheduleCallTool);
+      toolLines.push(
+        '- agendar_llamada: agenda una llamada con un asesor cuando el cliente lo pida y confirme dia y hora. Confirma siempre la fecha y hora exactas antes de agendar. IMPORTANTE: si el cliente YA tiene una llamada agendada pendiente (revisa su informacion mas abajo), NO agendes otra: recuerdale la que ya tiene y dile que en esa misma llamada pueden tratar todos los temas. Solo agenda una nueva si es para un horario claramente distinto y el cliente lo pide.'
+      );
+    }
+    if (calendarPerm !== 'none') {
+      tools.push(queryAgendaTool);
+      toolLines.push('- consultar_llamadas_agendadas: refresca las llamadas agendadas de ESTE cliente.');
+    }
+    if (projectsPerm !== 'none') {
+      tools.push(queryProjectsTool);
+      toolLines.push('- consultar_proyectos: refresca los proyectos de ESTE cliente.');
+    }
+    if (contactsPerm === 'read_write') {
+      tools.push(updateContactTool);
+      toolLines.push(
+        '- actualizar_datos_cliente: guarda o corrige datos del cliente actual (nombre, email, empresa, otros campos) cuando el cliente te los proporcione explicitamente en la conversacion.'
+      );
+    }
+    if (calendarPerm !== 'read_write') {
+      toolLines.push(
+        'NO puedes agendar llamadas ni citas. Si el cliente quiere agendar, dile que un asesor humano se pondra en contacto por este mismo chat para coordinar.'
+      );
+    }
+
+    const schedulingContext = `\n\n${nowContextLine()}${
+      toolLines.length > 0 ? `\nHerramientas disponibles:\n${toolLines.join('\n')}` : ''
+    }\nSolo puedes ver informacion del cliente con el que estas hablando; si pregunta por proyectos o citas de otras personas, responde que por privacidad solo puedes darle informacion de sus propios datos.`;
+
+    const clientContext = await buildClientContext(contact.id, contact.name, contact.wa_id, {
+      projects: projectsPerm !== 'none',
+      agenda: calendarPerm !== 'none',
+      contactData: contactsPerm !== 'none',
+    });
+    const catalogContext = stockPerm !== 'none' ? await buildCatalogContext() : '';
     const messages: ChatMessage[] = [
-      { role: 'system', content: systemPrompt + schedulingContext + clientContext },
+      { role: 'system', content: systemPrompt + schedulingContext + catalogContext + clientContext },
       ...history,
     ];
 
@@ -159,15 +229,39 @@ export async function handleIncomingMessage(msg: IncomingMessage): Promise<void>
         if (call.function.name === 'agendar_llamada') {
           try {
             const args = JSON.parse(call.function.arguments) as { fecha_hora: string; tema: string };
-            const appt = await createAppointment({
-              contactId: contact.id,
-              opportunityId: opp.id,
-              title: args.tema,
-              scheduledAt: normalizeLocalDatetime(args.fecha_hora),
-              notes: `Agendada automaticamente por el bot en la conversacion con ${contact.name || contact.wa_id}.`,
-              createdBy: 'bot',
-            });
-            toolResult = JSON.stringify({ ok: true, cita_id: appt.id, fecha_hora: args.fecha_hora, tema: args.tema });
+            const scheduledAt = normalizeLocalDatetime(args.fecha_hora);
+            // Regla server-side: una sola llamada pendiente por contacto en la
+            // misma franja horaria. Si ya existe, no se crea un duplicado.
+            const conflict = await findConflictingAppointment(contact.id, scheduledAt);
+            if (conflict) {
+              toolResult = JSON.stringify({
+                ok: false,
+                motivo: 'El cliente YA tiene una llamada agendada en ese horario. NO se creo una nueva. Informale que su llamada ya esta agendada y que en esa misma llamada pueden tratar todos los temas.',
+                cita_existente: {
+                  tema: conflict.title,
+                  fecha_hora: new Date(conflict.scheduled_at).toLocaleString('es', {
+                    timeZone: TIMEZONE,
+                    dateStyle: 'full',
+                    timeStyle: 'short',
+                  }),
+                },
+              });
+              await logEvent(
+                'calendar',
+                'skip',
+                `Cita duplicada evitada: ${contact.name || contact.wa_id} ya tiene "${conflict.title}" en ese horario`
+              );
+            } else {
+              const appt = await createAppointment({
+                contactId: contact.id,
+                opportunityId: opp.id,
+                title: args.tema,
+                scheduledAt,
+                notes: `Agendada automaticamente por el bot en la conversacion con ${contact.name || contact.wa_id}.`,
+                createdBy: 'bot',
+              });
+              toolResult = JSON.stringify({ ok: true, cita_id: appt.id, fecha_hora: args.fecha_hora, tema: args.tema });
+            }
           } catch (e) {
             toolResult = JSON.stringify({ ok: false, error: (e as Error).message });
             await logEvent('calendar', 'error', (e as Error).message);
@@ -181,6 +275,15 @@ export async function handleIncomingMessage(msg: IncomingMessage): Promise<void>
           } catch (e) {
             toolResult = JSON.stringify({ ok: false, error: (e as Error).message });
             await logEvent('projects', 'error', (e as Error).message);
+          }
+        } else if (call.function.name === 'actualizar_datos_cliente') {
+          // Solo puede modificar al contacto de esta conversacion (id server-side).
+          try {
+            const args = JSON.parse(call.function.arguments) as Record<string, unknown>;
+            toolResult = await updateContactFromBot(contact.id, args);
+          } catch (e) {
+            toolResult = JSON.stringify({ ok: false, error: (e as Error).message });
+            await logEvent('db', 'error', (e as Error).message);
           }
         } else if (call.function.name === 'consultar_llamadas_agendadas') {
           try {

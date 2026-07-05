@@ -5,9 +5,11 @@ import { pool } from './db';
 // Cada una se persiste en la tabla settings y ademas se reescribe en el .env.
 export const EDITABLE_KEYS: Record<string, string> = {
   system_prompt: 'SYSTEM_PROMPT',
+  modules_config: 'MODULES_CONFIG',
   groq_api_key: 'GROQ_API_KEY',
   groq_chat_model: 'GROQ_CHAT_MODEL',
   groq_whisper_model: 'GROQ_WHISPER_MODEL',
+  groq_guard_model: 'GROQ_GUARD_MODEL',
   whatsapp_phone_number_id: 'WHATSAPP_PHONE_NUMBER_ID',
   whatsapp_business_account_id: 'WHATSAPP_BUSINESS_ACCOUNT_ID',
   whatsapp_app_id: 'WHATSAPP_APP_ID',
@@ -46,8 +48,50 @@ export async function getSetting(key: string): Promise<string> {
     value = (envName && process.env[envName]) || '';
   }
   if (!value && key === 'system_prompt') value = DEFAULT_SYSTEM_PROMPT;
+  if (!value && key === 'modules_config') value = JSON.stringify(DEFAULT_MODULES_CONFIG);
   cache.set(key, value);
   return value;
+}
+
+// ---- Configuracion de modulos ----
+// enabled: si el modulo aparece en el CRM.
+// bot: permiso del bot sobre el modulo ('none' | 'read' | 'read_write').
+//      Solo aplica a los modulos que el bot puede usar.
+export interface ModuleConf {
+  enabled: boolean;
+  bot?: 'none' | 'read' | 'read_write';
+}
+
+export const DEFAULT_MODULES_CONFIG: Record<string, ModuleConf> = {
+  // El bot siempre tiene lectura/escritura sobre el kanban: crear oportunidades
+  // y actualizarlas es parte del nucleo del flujo de mensajes (no configurable).
+  kanban: { enabled: true, bot: 'read_write' },
+  contacts: { enabled: true, bot: 'read_write' },
+  calendar: { enabled: true, bot: 'read_write' },
+  projects: { enabled: true, bot: 'read' },
+  stock: { enabled: true, bot: 'read' },
+  dashboard: { enabled: true },
+};
+
+export async function getModulesConfig(): Promise<Record<string, ModuleConf>> {
+  const raw = await getSetting('modules_config');
+  try {
+    const parsed = JSON.parse(raw) as Record<string, ModuleConf>;
+    const merged: Record<string, ModuleConf> = {};
+    for (const [id, def] of Object.entries(DEFAULT_MODULES_CONFIG)) {
+      merged[id] = { ...def, ...(parsed[id] || {}) };
+    }
+    return merged;
+  } catch {
+    return DEFAULT_MODULES_CONFIG;
+  }
+}
+
+// Permiso efectivo del bot: un modulo desactivado equivale a 'none'.
+export function botPermission(conf: Record<string, ModuleConf>, moduleId: string): 'none' | 'read' | 'read_write' {
+  const m = conf[moduleId];
+  if (!m || !m.enabled) return 'none';
+  return m.bot || 'none';
 }
 
 export async function getAllSettings(): Promise<Record<string, string>> {
@@ -59,16 +103,26 @@ export async function getAllSettings(): Promise<Record<string, string>> {
 }
 
 export async function saveSettings(values: Record<string, string>): Promise<void> {
-  for (const [key, value] of Object.entries(values)) {
+  const sanitized: Record<string, string> = {};
+  for (const [key, rawValue] of Object.entries(values)) {
     if (!(key in EDITABLE_KEYS)) continue;
+    if (typeof rawValue !== 'string') continue;
+    // El system prompt y la config de modulos viven solo en la DB; el resto
+    // son credenciales de una linea: se eliminan CR/LF para impedir que un
+    // valor inyecte lineas adicionales (variables arbitrarias) en el .env.
+    const value =
+      key === 'system_prompt' || key === 'modules_config'
+        ? rawValue
+        : rawValue.replace(/[\r\n]/g, '').trim();
     await pool.query(
       `INSERT INTO settings (key, value) VALUES ($1, $2)
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       [key, value]
     );
     cache.set(key, value);
+    sanitized[key] = value;
   }
-  rewriteEnvFile(values);
+  rewriteEnvFile(sanitized);
 }
 
 // Reescribe/agrega las variables correspondientes en el archivo .env montado.
@@ -84,12 +138,14 @@ function rewriteEnvFile(values: Record<string, string>): void {
   for (const [key, value] of Object.entries(values)) {
     const envName = EDITABLE_KEYS[key];
     if (!envName) continue;
-    // El system prompt es multilinea: no se guarda en .env, solo en la base de datos.
-    if (key === 'system_prompt') continue;
+    // Claves que viven solo en la base de datos, no en el .env.
+    if (key === 'system_prompt' || key === 'modules_config') continue;
     const line = `${envName}=${value}`;
     const regex = new RegExp(`^${envName}=.*$`, 'm');
     if (regex.test(content)) {
-      content = content.replace(regex, line);
+      // Funcion como reemplazo: evita que valores con $&, $', $1... se
+      // interpreten como patrones especiales de String.replace.
+      content = content.replace(regex, () => line);
     } else {
       content = content.trimEnd() + `\n${line}\n`;
     }

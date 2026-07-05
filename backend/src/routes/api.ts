@@ -11,6 +11,21 @@ import { logEvent } from '../events';
 
 export const apiRouter = Router();
 
+// Devuelve el id numerico de la ruta o responde 400 si no es un entero valido.
+// Evita que valores basura lleguen a Postgres y generen errores no capturados.
+function idParam(req: Request, res: Response): number | null {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1 || id > 2147483647) {
+    res.status(400).json({ error: 'Id invalido' });
+    return null;
+  }
+  return id;
+}
+
+function isValidDate(value: string): boolean {
+  return !Number.isNaN(Date.parse(value));
+}
+
 apiRouter.post('/auth/login', login);
 apiRouter.use(requireAuth);
 
@@ -31,8 +46,8 @@ apiRouter.get('/board', async (_req: Request, res: Response) => {
 
 apiRouter.post('/opportunities', async (req: Request, res: Response) => {
   const { contact_id } = req.body as { contact_id?: number };
-  if (!contact_id) {
-    res.status(400).json({ error: 'contact_id requerido' });
+  if (!Number.isInteger(contact_id)) {
+    res.status(400).json({ error: 'contact_id requerido (entero)' });
     return;
   }
   const { rows } = await pool.query(
@@ -49,7 +64,8 @@ apiRouter.post('/opportunities', async (req: Request, res: Response) => {
 });
 
 apiRouter.patch('/opportunities/:id', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = idParam(req, res);
+  if (id === null) return;
   const { stage, summary } = req.body as { stage?: string; summary?: string };
   if (stage) {
     if (!['nuevo', 'en_conversacion', 'ganado', 'perdido'].includes(stage)) {
@@ -79,7 +95,8 @@ apiRouter.patch('/opportunities/:id', async (req: Request, res: Response) => {
 });
 
 apiRouter.get('/opportunities/:id/messages', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = idParam(req, res);
+  if (id === null) return;
   const { rows: opp } = await pool.query(
     `SELECT o.*, c.wa_id, c.name AS contact_name, COALESCE(b.is_paused,false) AS bot_paused, b.paused_reason
      FROM opportunities o
@@ -101,10 +118,15 @@ apiRouter.get('/opportunities/:id/messages', async (req: Request, res: Response)
 
 // Envio manual desde el CRM: pausa el bot 2 min para ese contacto.
 apiRouter.post('/opportunities/:id/messages', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = idParam(req, res);
+  if (id === null) return;
   const { text } = req.body as { text?: string };
-  if (!text || !text.trim()) {
+  if (!text || typeof text !== 'string' || !text.trim()) {
     res.status(400).json({ error: 'Texto requerido' });
+    return;
+  }
+  if (text.length > 4000) {
+    res.status(400).json({ error: 'El mensaje supera el limite de 4000 caracteres de WhatsApp' });
     return;
   }
   const { rows } = await pool.query(
@@ -146,7 +168,8 @@ apiRouter.get('/contacts', async (_req: Request, res: Response) => {
 });
 
 apiRouter.get('/contacts/:id', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = idParam(req, res);
+  if (id === null) return;
   const { rows: contact } = await pool.query('SELECT * FROM contacts WHERE id = $1', [id]);
   if (contact.length === 0) {
     res.status(404).json({ error: 'Contacto no encontrado' });
@@ -160,8 +183,53 @@ apiRouter.get('/contacts/:id', async (req: Request, res: Response) => {
   res.json({ ...contact[0], opportunities, bot_status: status });
 });
 
+// Edicion de datos del cliente. El wa_id (numero de WhatsApp) es inmutable:
+// es el identificador con el que Meta enruta la conversacion.
+apiRouter.patch('/contacts/:id', async (req: Request, res: Response) => {
+  const id = idParam(req, res);
+  if (id === null) return;
+  const { name, email, company, notes, custom_fields } = req.body as {
+    name?: string;
+    email?: string;
+    company?: string;
+    notes?: string;
+    custom_fields?: Record<string, string>;
+  };
+  if ('wa_id' in req.body) {
+    res.status(400).json({ error: 'El numero de WhatsApp (wa_id) no se puede modificar' });
+    return;
+  }
+  const { rows: existing } = await pool.query('SELECT id FROM contacts WHERE id = $1', [id]);
+  if (existing.length === 0) {
+    res.status(404).json({ error: 'Contacto no encontrado' });
+    return;
+  }
+  await pool.query(
+    `UPDATE contacts SET
+       name = COALESCE($1, name),
+       email = COALESCE($2, email),
+       company = COALESCE($3, company),
+       notes = COALESCE($4, notes),
+       custom_fields = COALESCE($5::jsonb, custom_fields)
+     WHERE id = $6`,
+    [
+      typeof name === 'string' ? name : null,
+      typeof email === 'string' ? email : null,
+      typeof company === 'string' ? company : null,
+      typeof notes === 'string' ? notes : null,
+      custom_fields !== undefined ? JSON.stringify(custom_fields) : null,
+      id,
+    ]
+  );
+  const { rows } = await pool.query('SELECT * FROM contacts WHERE id = $1', [id]);
+  emit('contact:update', rows[0]);
+  await logEvent('db', 'ok', `Datos del cliente #${id} actualizados`);
+  res.json(rows[0]);
+});
+
 apiRouter.post('/contacts/:id/pause', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = idParam(req, res);
+  if (id === null) return;
   const { paused } = req.body as { paused?: boolean };
   await setManualPause(id, Boolean(paused));
   res.json({ contact_id: id, is_paused: Boolean(paused) });
@@ -179,7 +247,16 @@ apiRouter.put('/settings', async (req: Request, res: Response) => {
     res.status(400).json({ error: `Claves invalidas: ${invalid.join(', ')}` });
     return;
   }
+  if (values.modules_config !== undefined) {
+    try {
+      JSON.parse(values.modules_config);
+    } catch {
+      res.status(400).json({ error: 'modules_config debe ser JSON valido' });
+      return;
+    }
+  }
   await saveSettings(values);
+  emit('settings:update', {});
   res.json(await getAllSettings());
 });
 
@@ -203,8 +280,8 @@ apiRouter.post('/projects', async (req: Request, res: Response) => {
     status?: string;
     custom_fields?: Record<string, string>;
   };
-  if (!contact_id || !name) {
-    res.status(400).json({ error: 'contact_id y name son requeridos' });
+  if (!Number.isInteger(contact_id) || !name || typeof name !== 'string') {
+    res.status(400).json({ error: 'contact_id (entero) y name son requeridos' });
     return;
   }
   if (status && !PROJECT_STATUSES.includes(status)) {
@@ -227,7 +304,8 @@ apiRouter.post('/projects', async (req: Request, res: Response) => {
 });
 
 apiRouter.patch('/projects/:id', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = idParam(req, res);
+  if (id === null) return;
   const { name, description, status, custom_fields } = req.body as {
     name?: string;
     description?: string;
@@ -276,7 +354,8 @@ apiRouter.patch('/projects/:id', async (req: Request, res: Response) => {
 });
 
 apiRouter.delete('/projects/:id', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = idParam(req, res);
+  if (id === null) return;
   await pool.query('DELETE FROM projects WHERE id = $1', [id]);
   emit('project:delete', { id });
   await logEvent('projects', 'ok', `Proyecto #${id} eliminado`);
@@ -286,6 +365,10 @@ apiRouter.delete('/projects/:id', async (req: Request, res: Response) => {
 // ---- Calendario ----
 apiRouter.get('/appointments', async (req: Request, res: Response) => {
   const { from, to } = req.query as { from?: string; to?: string };
+  if ((from && !isValidDate(from)) || (to && !isValidDate(to))) {
+    res.status(400).json({ error: 'Fechas invalidas' });
+    return;
+  }
   const params: string[] = [];
   let where = '';
   if (from) {
@@ -315,12 +398,16 @@ apiRouter.post('/appointments', async (req: Request, res: Response) => {
     duration_minutes?: number;
     notes?: string;
   };
-  if (!contact_id || !title || !scheduled_at) {
+  if (!Number.isInteger(contact_id) || !title || !scheduled_at) {
     res.status(400).json({ error: 'contact_id, title y scheduled_at son requeridos' });
     return;
   }
+  if (!isValidDate(scheduled_at)) {
+    res.status(400).json({ error: 'scheduled_at invalido' });
+    return;
+  }
   const appt = await createAppointment({
-    contactId: contact_id,
+    contactId: contact_id as number,
     opportunityId: opportunity_id || null,
     title,
     scheduledAt: scheduled_at,
@@ -332,7 +419,8 @@ apiRouter.post('/appointments', async (req: Request, res: Response) => {
 });
 
 apiRouter.patch('/appointments/:id', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = idParam(req, res);
+  if (id === null) return;
   const { status, scheduled_at, title, notes } = req.body as {
     status?: string;
     scheduled_at?: string;
@@ -341,6 +429,10 @@ apiRouter.patch('/appointments/:id', async (req: Request, res: Response) => {
   };
   if (status && !['agendada', 'completada', 'cancelada'].includes(status)) {
     res.status(400).json({ error: 'Estado invalido' });
+    return;
+  }
+  if (scheduled_at && !isValidDate(scheduled_at)) {
+    res.status(400).json({ error: 'scheduled_at invalido' });
     return;
   }
   const { rows: existing } = await pool.query('SELECT * FROM appointments WHERE id = $1', [id]);
@@ -368,16 +460,234 @@ apiRouter.patch('/appointments/:id', async (req: Request, res: Response) => {
 });
 
 apiRouter.delete('/appointments/:id', async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
+  const id = idParam(req, res);
+  if (id === null) return;
   await pool.query('DELETE FROM appointments WHERE id = $1', [id]);
   emit('appointment:delete', { id });
   await logEvent('calendar', 'ok', `Cita #${id} eliminada`);
   res.json({ ok: true });
 });
 
+// ---- Stock (servicios, productos y combos; el bot solo lo lee) ----
+function validPrice(price: unknown): boolean {
+  return price === null || price === undefined || (typeof price === 'number' && price >= 0 && Number.isFinite(price));
+}
+
+apiRouter.get('/stock', async (_req: Request, res: Response) => {
+  const { rows: items } = await pool.query('SELECT * FROM stock_items ORDER BY kind, name');
+  const { rows: combos } = await pool.query('SELECT * FROM combos ORDER BY name');
+  const { rows: comboItems } = await pool.query(
+    `SELECT ci.combo_id, ci.item_id, ci.quantity, si.name, si.kind
+     FROM combo_items ci JOIN stock_items si ON si.id = ci.item_id`
+  );
+  const withItems = combos.map((c) => ({
+    ...c,
+    items: comboItems.filter((ci) => ci.combo_id === c.id),
+  }));
+  res.json({ items, combos: withItems });
+});
+
+apiRouter.post('/stock/items', async (req: Request, res: Response) => {
+  const { kind, name, description, price, stock_qty, discount, active } = req.body as Record<string, unknown>;
+  if (kind !== 'servicio' && kind !== 'producto') {
+    res.status(400).json({ error: 'kind debe ser servicio o producto' });
+    return;
+  }
+  if (!name || typeof name !== 'string') {
+    res.status(400).json({ error: 'name requerido' });
+    return;
+  }
+  if (!validPrice(price)) {
+    res.status(400).json({ error: 'price invalido' });
+    return;
+  }
+  if (stock_qty !== null && stock_qty !== undefined && !Number.isInteger(stock_qty)) {
+    res.status(400).json({ error: 'stock_qty debe ser entero' });
+    return;
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO stock_items (kind, name, description, price, stock_qty, discount, active)
+     VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, true)) RETURNING *`,
+    [kind, name, description || '', price ?? null, kind === 'producto' ? stock_qty ?? 0 : null, discount || '', active]
+  );
+  emit('stock:update', {});
+  await logEvent('stock', 'ok', `${kind === 'servicio' ? 'Servicio' : 'Producto'} creado: "${name}"`);
+  res.status(201).json(rows[0]);
+});
+
+apiRouter.patch('/stock/items/:id', async (req: Request, res: Response) => {
+  const id = idParam(req, res);
+  if (id === null) return;
+  const { name, description, price, stock_qty, discount, active } = req.body as Record<string, unknown>;
+  if (price !== undefined && !validPrice(price)) {
+    res.status(400).json({ error: 'price invalido' });
+    return;
+  }
+  if (stock_qty !== undefined && stock_qty !== null && !Number.isInteger(stock_qty)) {
+    res.status(400).json({ error: 'stock_qty debe ser entero' });
+    return;
+  }
+  const { rows: existing } = await pool.query('SELECT id FROM stock_items WHERE id = $1', [id]);
+  if (existing.length === 0) {
+    res.status(404).json({ error: 'Item no encontrado' });
+    return;
+  }
+  await pool.query(
+    `UPDATE stock_items SET
+       name = COALESCE($1, name),
+       description = COALESCE($2, description),
+       price = CASE WHEN $7 THEN $3 ELSE price END,
+       stock_qty = CASE WHEN $8 THEN $4 ELSE stock_qty END,
+       discount = COALESCE($5, discount),
+       active = COALESCE($6, active),
+       updated_at = now()
+     WHERE id = $9`,
+    [
+      typeof name === 'string' ? name : null,
+      typeof description === 'string' ? description : null,
+      price ?? null,
+      stock_qty ?? null,
+      typeof discount === 'string' ? discount : null,
+      typeof active === 'boolean' ? active : null,
+      price !== undefined,
+      stock_qty !== undefined,
+      id,
+    ]
+  );
+  const { rows } = await pool.query('SELECT * FROM stock_items WHERE id = $1', [id]);
+  emit('stock:update', {});
+  await logEvent('stock', 'ok', `Item de stock #${id} actualizado`);
+  res.json(rows[0]);
+});
+
+apiRouter.delete('/stock/items/:id', async (req: Request, res: Response) => {
+  const id = idParam(req, res);
+  if (id === null) return;
+  await pool.query('DELETE FROM stock_items WHERE id = $1', [id]);
+  emit('stock:update', {});
+  await logEvent('stock', 'ok', `Item de stock #${id} eliminado`);
+  res.json({ ok: true });
+});
+
+apiRouter.post('/stock/combos', async (req: Request, res: Response) => {
+  const { name, description, price, limited_time, expires_at, active, items } = req.body as {
+    name?: string;
+    description?: string;
+    price?: number;
+    limited_time?: boolean;
+    expires_at?: string | null;
+    active?: boolean;
+    items?: { item_id: number; quantity: number }[];
+  };
+  if (!name || typeof name !== 'string') {
+    res.status(400).json({ error: 'name requerido' });
+    return;
+  }
+  if (!validPrice(price)) {
+    res.status(400).json({ error: 'price invalido' });
+    return;
+  }
+  if (limited_time && (!expires_at || !isValidDate(expires_at))) {
+    res.status(400).json({ error: 'Un combo por tiempo limitado requiere expires_at valido' });
+    return;
+  }
+  if (!Array.isArray(items) || items.length === 0 || items.some((i) => !Number.isInteger(i.item_id))) {
+    res.status(400).json({ error: 'El combo debe incluir al menos un producto o servicio' });
+    return;
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO combos (name, description, price, limited_time, expires_at, active)
+     VALUES ($1, $2, $3, COALESCE($4, false), $5, COALESCE($6, true)) RETURNING id`,
+    [name, description || '', price ?? null, limited_time, limited_time ? expires_at : null, active]
+  );
+  const comboId = rows[0].id;
+  for (const it of items) {
+    await pool.query(
+      `INSERT INTO combo_items (combo_id, item_id, quantity) VALUES ($1, $2, $3)
+       ON CONFLICT (combo_id, item_id) DO UPDATE SET quantity = EXCLUDED.quantity`,
+      [comboId, it.item_id, Number.isInteger(it.quantity) && it.quantity > 0 ? it.quantity : 1]
+    );
+  }
+  emit('stock:update', {});
+  await logEvent('stock', 'ok', `Combo creado: "${name}" (${items.length} items)`);
+  res.status(201).json({ id: comboId });
+});
+
+apiRouter.patch('/stock/combos/:id', async (req: Request, res: Response) => {
+  const id = idParam(req, res);
+  if (id === null) return;
+  const { name, description, price, limited_time, expires_at, active, items } = req.body as {
+    name?: string;
+    description?: string;
+    price?: number;
+    limited_time?: boolean;
+    expires_at?: string | null;
+    active?: boolean;
+    items?: { item_id: number; quantity: number }[];
+  };
+  if (price !== undefined && !validPrice(price)) {
+    res.status(400).json({ error: 'price invalido' });
+    return;
+  }
+  if (expires_at && !isValidDate(expires_at)) {
+    res.status(400).json({ error: 'expires_at invalido' });
+    return;
+  }
+  const { rows: existing } = await pool.query('SELECT id FROM combos WHERE id = $1', [id]);
+  if (existing.length === 0) {
+    res.status(404).json({ error: 'Combo no encontrado' });
+    return;
+  }
+  await pool.query(
+    `UPDATE combos SET
+       name = COALESCE($1, name),
+       description = COALESCE($2, description),
+       price = CASE WHEN $7 THEN $3 ELSE price END,
+       limited_time = COALESCE($4, limited_time),
+       expires_at = CASE WHEN $8 THEN $5::timestamptz ELSE expires_at END,
+       active = COALESCE($6, active),
+       updated_at = now()
+     WHERE id = $9`,
+    [
+      typeof name === 'string' ? name : null,
+      typeof description === 'string' ? description : null,
+      price ?? null,
+      typeof limited_time === 'boolean' ? limited_time : null,
+      expires_at ?? null,
+      typeof active === 'boolean' ? active : null,
+      price !== undefined,
+      expires_at !== undefined,
+      id,
+    ]
+  );
+  if (Array.isArray(items)) {
+    await pool.query('DELETE FROM combo_items WHERE combo_id = $1', [id]);
+    for (const it of items) {
+      if (!Number.isInteger(it.item_id)) continue;
+      await pool.query(
+        `INSERT INTO combo_items (combo_id, item_id, quantity) VALUES ($1, $2, $3)
+         ON CONFLICT (combo_id, item_id) DO UPDATE SET quantity = EXCLUDED.quantity`,
+        [id, it.item_id, Number.isInteger(it.quantity) && it.quantity > 0 ? it.quantity : 1]
+      );
+    }
+  }
+  emit('stock:update', {});
+  await logEvent('stock', 'ok', `Combo #${id} actualizado`);
+  res.json({ ok: true });
+});
+
+apiRouter.delete('/stock/combos/:id', async (req: Request, res: Response) => {
+  const id = idParam(req, res);
+  if (id === null) return;
+  await pool.query('DELETE FROM combos WHERE id = $1', [id]);
+  emit('stock:update', {});
+  await logEvent('stock', 'ok', `Combo #${id} eliminado`);
+  res.json({ ok: true });
+});
+
 // ---- Eventos (dashboard de monitoreo) ----
 apiRouter.get('/events', async (req: Request, res: Response) => {
-  const limit = Math.min(Number(req.query.limit) || 100, 500);
+  const limit = Math.max(1, Math.min(Number(req.query.limit) || 100, 500));
   const { rows } = await pool.query(
     'SELECT * FROM module_events ORDER BY created_at DESC LIMIT $1',
     [limit]

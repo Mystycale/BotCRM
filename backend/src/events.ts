@@ -10,7 +10,9 @@ export type ModuleName =
   | 'summary'
   | 'pause'
   | 'calendar'
-  | 'projects';
+  | 'projects'
+  | 'guard'
+  | 'stock';
 
 export async function logEvent(
   module: ModuleName,

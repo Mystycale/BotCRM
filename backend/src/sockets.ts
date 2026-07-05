@@ -1,5 +1,6 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
+import { JWT_SECRET } from './auth';
 
 let io: Server | null = null;
 
@@ -9,7 +10,7 @@ export function setIo(server: Server): void {
     const token = socket.handshake.auth?.token as string | undefined;
     if (!token) return next(new Error('no token'));
     try {
-      jwt.verify(token, process.env.JWT_SECRET || 'dev');
+      jwt.verify(token, JWT_SECRET);
       next();
     } catch {
       next(new Error('token invalido'));

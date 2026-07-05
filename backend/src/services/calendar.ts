@@ -39,6 +39,24 @@ export interface AppointmentInput {
   createdBy: 'bot' | 'humano';
 }
 
+// Busca una cita pendiente del mismo contacto cerca del horario propuesto
+// (ventana de +/- 60 min). Evita que el bot agende duplicados de la misma
+// reunion con temas ligeramente distintos.
+export async function findConflictingAppointment(
+  contactId: number,
+  scheduledAt: string
+): Promise<{ id: number; title: string; scheduled_at: string } | null> {
+  const { rows } = await pool.query(
+    `SELECT id, title, scheduled_at FROM appointments
+     WHERE contact_id = $1 AND status = 'agendada'
+       AND scheduled_at BETWEEN $2::timestamptz - interval '60 minutes'
+                            AND $2::timestamptz + interval '60 minutes'
+     ORDER BY scheduled_at ASC LIMIT 1`,
+    [contactId, scheduledAt]
+  );
+  return rows.length > 0 ? rows[0] : null;
+}
+
 export async function createAppointment(input: AppointmentInput): Promise<Record<string, unknown>> {
   const { rows } = await pool.query(
     `INSERT INTO appointments (contact_id, opportunity_id, title, notes, scheduled_at, duration_minutes, created_by)

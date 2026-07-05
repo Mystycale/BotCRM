@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import FieldsEditor from '../components/FieldsEditor';
 
 const STAGE_LABELS = {
   nuevo: ['Nuevo', 'bg-blue-100 text-blue-700'],
@@ -8,6 +9,108 @@ const STAGE_LABELS = {
   ganado: ['Ganado', 'bg-green-100 text-green-700'],
   perdido: ['Perdido', 'bg-red-100 text-red-700'],
 };
+
+function EditContactForm({ contact, onSaved }) {
+  const [form, setForm] = useState({
+    name: contact.name || '',
+    email: contact.email || '',
+    company: contact.company || '',
+    notes: contact.notes || '',
+    custom_fields: contact.custom_fields || {},
+  });
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+
+  const set = (k, v) => {
+    setForm((prev) => ({ ...prev, [k]: v }));
+    setSaved(false);
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      await api.updateContact(contact.id, form);
+      setSaved(true);
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save} className="bg-white rounded-xl shadow-sm p-5 space-y-3">
+      <div className="flex items-center justify-between">
+        <h3 className="font-semibold text-sm">Datos del cliente</h3>
+        <div className="flex items-center gap-3">
+          {saved && <span className="text-xs text-green-600 font-semibold">✓ Guardado</span>}
+          {error && <span className="text-xs text-red-600">{error}</span>}
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-4 py-1.5 rounded-lg bg-wa-dark text-white text-xs font-semibold hover:bg-wa-deep disabled:opacity-50"
+          >
+            {saving ? 'Guardando…' : 'Guardar cambios'}
+          </button>
+        </div>
+      </div>
+      <div className="grid md:grid-cols-2 gap-3">
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
+          <input
+            value={form.name}
+            onChange={(e) => set('name', e.target.value)}
+            className="w-full border rounded-lg px-3 py-2 text-sm"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">
+            WhatsApp <span className="font-normal text-slate-400">(no editable)</span>
+          </label>
+          <input
+            value={contact.wa_id}
+            disabled
+            className="w-full border rounded-lg px-3 py-2 text-sm bg-slate-50 text-slate-400 cursor-not-allowed"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
+          <input
+            type="email"
+            value={form.email}
+            onChange={(e) => set('email', e.target.value)}
+            className="w-full border rounded-lg px-3 py-2 text-sm"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa</label>
+          <input
+            value={form.company}
+            onChange={(e) => set('company', e.target.value)}
+            className="w-full border rounded-lg px-3 py-2 text-sm"
+          />
+        </div>
+      </div>
+      <div>
+        <label className="block text-xs font-semibold text-slate-600 mb-1">Campos personalizados</label>
+        <FieldsEditor fields={form.custom_fields} onChange={(f) => set('custom_fields', f)} />
+      </div>
+      <div>
+        <label className="block text-xs font-semibold text-slate-600 mb-1">Notas internas</label>
+        <textarea
+          value={form.notes}
+          onChange={(e) => set('notes', e.target.value)}
+          placeholder="Notas privadas sobre este cliente (el bot no las ve)"
+          className="w-full border rounded-lg px-3 py-2 text-sm h-20 resize-none"
+        />
+      </div>
+    </form>
+  );
+}
 
 export default function ContactDetail() {
   const { id } = useParams();
@@ -60,7 +163,8 @@ export default function ContactDetail() {
           </button>
         </div>
       </header>
-      <div className="flex-1 overflow-y-auto p-6 space-y-3">
+      <div className="flex-1 overflow-y-auto p-6 space-y-4">
+        <EditContactForm contact={contact} onSaved={load} />
         <h3 className="font-semibold text-slate-600 text-sm uppercase">
           Historial de oportunidades ({contact.opportunities.length})
         </h3>

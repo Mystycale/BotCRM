@@ -21,6 +21,7 @@ export default function Contacts() {
               <tr>
                 <th className="px-4 py-3">Nombre</th>
                 <th className="px-4 py-3">WhatsApp</th>
+                <th className="px-4 py-3">Empresa</th>
                 <th className="px-4 py-3">Oportunidades</th>
                 <th className="px-4 py-3">Bot</th>
                 <th className="px-4 py-3">Desde</th>
@@ -35,10 +36,17 @@ export default function Contacts() {
                     </Link>
                   </td>
                   <td className="px-4 py-3">{c.wa_id}</td>
+                  <td className="px-4 py-3 text-slate-500">{c.company || '—'}</td>
                   <td className="px-4 py-3">{c.opportunities_count}</td>
                   <td className="px-4 py-3">
                     {c.bot_paused ? (
-                      <span className="text-red-600 text-xs font-semibold">⏸️ Pausado</span>
+                      c.paused_reason === 'seguridad' ? (
+                        <span className="text-red-600 text-xs font-semibold bg-red-50 px-2 py-1 rounded-full">
+                          🚫 Bloqueado por seguridad
+                        </span>
+                      ) : (
+                        <span className="text-red-600 text-xs font-semibold">⏸️ Pausado</span>
+                      )
                     ) : (
                       <span className="text-green-600 text-xs font-semibold">🤖 Activo</span>
                     )}
@@ -50,7 +58,7 @@ export default function Contacts() {
               ))}
               {contacts.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
                     Todavía no hay clientes. Cuando alguien escriba al WhatsApp aparecerá aquí.
                   </td>
                 </tr>

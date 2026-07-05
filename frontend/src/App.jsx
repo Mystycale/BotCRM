@@ -8,6 +8,7 @@ import Chat from './pages/Chat';
 import Contacts from './pages/Contacts';
 import Calendar from './pages/Calendar';
 import Projects from './pages/Projects';
+import Stock from './pages/Stock';
 import ContactDetail from './pages/ContactDetail';
 import Dashboard from './pages/Dashboard';
 import Settings from './pages/Settings';
@@ -33,6 +34,7 @@ export default function App() {
         <Route path="contacts" element={<Contacts />} />
         <Route path="calendar" element={<Calendar />} />
         <Route path="projects" element={<Projects />} />
+        <Route path="stock" element={<Stock />} />
         <Route path="contacts/:id" element={<ContactDetail />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="settings" element={<Settings />} />

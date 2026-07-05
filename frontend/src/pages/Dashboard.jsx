@@ -13,6 +13,8 @@ const NODES = [
   { id: 'pause', label: 'Control de pausa', icon: '⏯️', desc: 'Human-in-the-loop (2 min)' },
   { id: 'calendar', label: 'Calendario', icon: '📅', desc: 'Llamadas agendadas (bot/manual)' },
   { id: 'projects', label: 'Proyectos', icon: '📁', desc: 'Consultas del bot a proyectos' },
+  { id: 'guard', label: 'Guardia IA', icon: '🛡️', desc: 'Detección de prompt injection' },
+  { id: 'stock', label: 'Stock', icon: '📦', desc: 'Catálogo leído por el bot' },
 ];
 
 const STATUS_COLORS = { ok: 'text-green-600', error: 'text-red-600', skip: 'text-amber-600' };
@@ -103,7 +105,7 @@ export default function Dashboard() {
         </div>
         {/* Modulos de soporte */}
         <div className="flex items-center gap-2 flex-wrap">
-          {['db', 'summary', 'pause', 'calendar', 'projects'].map((id) => (
+          {['db', 'summary', 'pause', 'calendar', 'projects', 'guard', 'stock'].map((id) => (
             <Node
               key={id}
               node={NODES.find((n) => n.id === id)}

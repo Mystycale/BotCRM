@@ -65,18 +65,29 @@ export async function getProjectsForContact(contactId: number): Promise<string> 
 export async function buildClientContext(
   contactId: number,
   contactName: string | null,
-  waId: string
+  waId: string,
+  include: { projects: boolean; agenda: boolean; contactData?: boolean } = { projects: true, agenda: true }
 ): Promise<string> {
+  if (!include.projects && !include.agenda && !include.contactData) return '';
   const lines: string[] = [
     `\n\nINFORMACION INTERNA SOBRE ESTE CLIENTE (${contactName || 'sin nombre'}, tel ${waId}):`,
   ];
 
-  const { rows: projects } = await pool.query(
-    `SELECT name, description, status, custom_fields, created_at, finished_at
-     FROM projects WHERE contact_id = $1 ORDER BY created_at DESC LIMIT 10`,
-    [contactId]
-  );
-  if (projects.length === 0) {
+  if (include.contactData) {
+    const { buildContactDataLines } = await import('./contacts');
+    lines.push(...(await buildContactDataLines(contactId)));
+  }
+
+  const { rows: projects } = include.projects
+    ? await pool.query(
+        `SELECT name, description, status, custom_fields, created_at, finished_at
+         FROM projects WHERE contact_id = $1 ORDER BY created_at DESC LIMIT 10`,
+        [contactId]
+      )
+    : { rows: [] };
+  if (!include.projects) {
+    // Modulo de proyectos sin permiso de lectura: no se expone nada al bot.
+  } else if (projects.length === 0) {
     lines.push('- Proyectos registrados: ninguno.');
   } else {
     lines.push('- Proyectos registrados:');
@@ -95,24 +106,26 @@ export async function buildClientContext(
     }
   }
 
-  const { rows: appts } = await pool.query(
-    `SELECT title, scheduled_at FROM appointments
-     WHERE contact_id = $1 AND status = 'agendada' AND scheduled_at >= now()
-     ORDER BY scheduled_at ASC LIMIT 5`,
-    [contactId]
-  );
-  if (appts.length === 0) {
-    lines.push('- Llamadas agendadas pendientes: ninguna.');
-  } else {
-    lines.push('- Llamadas agendadas pendientes:');
-    for (const a of appts) {
-      lines.push(
-        `  * "${a.title}" — ${new Date(a.scheduled_at).toLocaleString('es', {
-          timeZone: TIMEZONE,
-          dateStyle: 'full',
-          timeStyle: 'short',
-        })}`
-      );
+  if (include.agenda) {
+    const { rows: appts } = await pool.query(
+      `SELECT title, scheduled_at FROM appointments
+       WHERE contact_id = $1 AND status = 'agendada' AND scheduled_at >= now()
+       ORDER BY scheduled_at ASC LIMIT 5`,
+      [contactId]
+    );
+    if (appts.length === 0) {
+      lines.push('- Llamadas agendadas pendientes: ninguna.');
+    } else {
+      lines.push('- Llamadas agendadas pendientes:');
+      for (const a of appts) {
+        lines.push(
+          `  * "${a.title}" — ${new Date(a.scheduled_at).toLocaleString('es', {
+            timeZone: TIMEZONE,
+            dateStyle: 'full',
+            timeStyle: 'short',
+          })}`
+        );
+      }
     }
   }
 

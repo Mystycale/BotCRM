@@ -31,9 +31,40 @@ async function setStatus(contactId: number, isPaused: boolean, reason: string | 
 }
 
 // Pausa/reactivacion manual desde el CRM (toggle por contacto).
+// Reactivar manualmente tambien perdona los strikes de seguridad.
 export async function setManualPause(contactId: number, paused: boolean): Promise<void> {
   await setStatus(contactId, paused, paused ? 'manual' : null);
-  await logEvent('pause', 'ok', paused ? `Bot pausado manualmente (contacto ${contactId})` : `Bot reactivado manualmente (contacto ${contactId})`);
+  if (!paused) {
+    await pool.query('UPDATE bot_status SET injection_attempts = 0 WHERE contact_id = $1', [contactId]);
+  }
+  await logEvent('pause', 'ok', paused ? `Bot pausado manualmente (contacto ${contactId})` : `Bot reactivado manualmente (contacto ${contactId}); strikes de seguridad reiniciados`);
+}
+
+export const MAX_INJECTION_ATTEMPTS = 2;
+
+// Registra un intento sospechoso (prompt injection / tema ajeno al negocio).
+// Al llegar al maximo, el bot queda desactivado para ese contacto hasta
+// reactivacion manual. Devuelve el estado resultante.
+export async function registerSuspiciousAttempt(
+  contactId: number
+): Promise<{ attempts: number; blocked: boolean }> {
+  const { rows } = await pool.query(
+    `INSERT INTO bot_status (contact_id, injection_attempts)
+     VALUES ($1, 1)
+     ON CONFLICT (contact_id) DO UPDATE SET injection_attempts = bot_status.injection_attempts + 1
+     RETURNING injection_attempts`,
+    [contactId]
+  );
+  const attempts = rows[0].injection_attempts as number;
+  if (attempts >= MAX_INJECTION_ATTEMPTS) {
+    await pool.query(
+      `UPDATE bot_status SET is_paused = true, paused_reason = 'seguridad' WHERE contact_id = $1`,
+      [contactId]
+    );
+    emit('bot:status', { contactId, is_paused: true, paused_reason: 'seguridad' });
+    return { attempts, blocked: true };
+  }
+  return { attempts, blocked: false };
 }
 
 // Cuando el admin escribe un mensaje manual: pausa automatica + timer de 2 min.

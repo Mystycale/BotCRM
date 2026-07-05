@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express, { Request } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import http from 'http';
 import { Server } from 'socket.io';
 import { migrate, seedAdmin } from './db';
@@ -13,6 +13,13 @@ async function main(): Promise<void> {
   await seedAdmin();
 
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
   // Se captura el body crudo para validar la firma HMAC de Meta.
   app.use(
     express.json({
@@ -30,6 +37,12 @@ async function main(): Promise<void> {
   app.use('/webhook', webhookRouter);
   app.use('/api', apiRouter);
 
+  // Manejador de errores: nunca filtra stack traces al cliente.
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Error no capturado en request:', err);
+    if (!res.headersSent) res.status(500).json({ error: 'Error interno del servidor' });
+  });
+
   const server = http.createServer(app);
   const io = new Server(server, { cors: { origin: '*' } });
   setIo(io);
@@ -41,6 +54,15 @@ async function main(): Promise<void> {
     console.log(`BotCRM backend escuchando en puerto ${port}`);
   });
 }
+
+// Red de seguridad: una promesa rechazada sin capturar (p. ej. un input
+// inesperado en un handler async) no debe tumbar el servicio completo.
+process.on('unhandledRejection', (reason) => {
+  console.error('unhandledRejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('uncaughtException:', err);
+});
 
 main().catch((e) => {
   console.error('Error fatal al iniciar:', e);
