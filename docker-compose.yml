@@ -41,10 +41,15 @@ services:
       ENV_FILE_PATH: /app/.env
     volumes:
       - ./.env:/app/.env
+      # Carpeta interna del backend con el registro de IPs bloqueadas.
+      # Se monta al host para poder revisarla localmente; nunca la sirve el frontend.
+      - ./backend/security:/app/security
     ports:
       # Solo accesible desde la propia maquina; el trafico publico entra
       # exclusivamente por el tunel de Cloudflare (red interna de Docker).
       - "127.0.0.1:3000:3000"
+      # Consola de seguridad: SOLO local, nunca se expone por el tunel.
+      - "127.0.0.1:5000:5000"
     depends_on:
       postgres:
         condition: service_healthy

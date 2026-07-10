@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
-import { login, requireAuth } from '../auth';
+import { login, loginVisit, requireAuth } from '../auth';
 import { getAllSettings, saveSettings, EDITABLE_KEYS } from '../settings';
 import { sendText } from '../services/whatsapp';
 import { setManualPause, onHumanMessage, getBotStatus } from '../services/pause';
@@ -27,6 +27,7 @@ function isValidDate(value: string): boolean {
 }
 
 apiRouter.post('/auth/login', login);
+apiRouter.post('/auth/visit', loginVisit);
 apiRouter.use(requireAuth);
 
 // ---- Tablero Kanban ----

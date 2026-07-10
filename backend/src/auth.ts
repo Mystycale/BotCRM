@@ -3,6 +3,14 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { pool } from './db';
+import {
+  getClientIp,
+  getClientCountry,
+  evaluate,
+  recordFailure,
+  recordSuccess,
+  logSecurityEvent,
+} from './security/ipGuard';
 
 // Sin fallback estatico: si JWT_SECRET falta, se genera uno aleatorio por
 // proceso (las sesiones no sobreviven reinicios, pero nunca hay secreto debil).
@@ -11,52 +19,66 @@ if (!process.env.JWT_SECRET) {
   console.warn('JWT_SECRET no definido en el entorno; se genero uno efimero para este proceso.');
 }
 
-// Rate limiting simple en memoria contra fuerza bruta del login.
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_MAX_ATTEMPTS = 10;
-const loginAttempts = new Map<string, { count: number; windowStart: number }>();
+// Caducidad de sesion configurable (por defecto 12 h). La sesion del admin
+// expira; el bot y el webhook no dependen de este token, asi que siguen
+// funcionando aunque la sesion del panel caduque.
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '12h';
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = loginAttempts.get(ip);
-  if (!entry || now - entry.windowStart > LOGIN_WINDOW_MS) {
-    loginAttempts.set(ip, { count: 1, windowStart: now });
-    return false;
-  }
-  entry.count++;
-  return entry.count > LOGIN_MAX_ATTEMPTS;
+// Registra que alguien abrio la vista de login (evento gris). Endpoint publico,
+// sin credenciales; solo deja rastro de la IP que llego a la pantalla.
+export function loginVisit(req: Request, res: Response): void {
+  logSecurityEvent('VIEW', getClientIp(req), getClientCountry(req), (req.headers['user-agent'] as string) || null);
+  res.status(204).end();
 }
 
-// Limpieza periodica para que el mapa no crezca sin limite.
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, entry] of loginAttempts) {
-    if (now - entry.windowStart > LOGIN_WINDOW_MS) loginAttempts.delete(ip);
-  }
-}, LOGIN_WINDOW_MS).unref();
-
 export async function login(req: Request, res: Response): Promise<void> {
-  const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  if (isRateLimited(ip)) {
-    res.status(429).json({ error: 'Demasiados intentos; intenta de nuevo en 15 minutos' });
+  const ip = getClientIp(req);
+  const country = getClientCountry(req);
+  const userAgent = (req.headers['user-agent'] as string) || null;
+  const emailAttempt = typeof req.body?.email === 'string' ? (req.body.email as string) : undefined;
+
+  const status = evaluate(ip);
+  if (status.blocked) {
+    // Un intento durante el bloqueo cuenta como abuso continuado (puede escalar
+    // de cooldown a bloqueo de 24 h) pero nunca se procesan credenciales.
+    logSecurityEvent('FAIL', ip, country, userAgent, { email: emailAttempt, detail: 'motivo=bloqueado' });
+    recordFailure(ip, country, userAgent);
+    if (status.retryAfterSeconds) res.setHeader('Retry-After', String(status.retryAfterSeconds));
+    const minutos = Math.ceil((status.retryAfterSeconds || 0) / 60);
+    res.status(429).json({
+      error:
+        status.level === 'banned'
+          ? `IP bloqueada temporalmente por seguridad. Intenta de nuevo en ~${minutos} minutos.`
+          : `Demasiados intentos fallidos. Espera ~${minutos} minutos antes de reintentar.`,
+    });
     return;
   }
+
   const { email, password } = req.body as { email?: string; password?: string };
   if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
+    logSecurityEvent('FAIL', ip, country, userAgent, { email: emailAttempt, detail: 'motivo=datos_incompletos' });
     res.status(400).json({ error: 'Email y contrasena requeridos' });
     return;
   }
   const { rows } = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
   if (rows.length === 0) {
+    logSecurityEvent('FAIL', ip, country, userAgent, { email, detail: 'motivo=credenciales' });
+    recordFailure(ip, country, userAgent);
     res.status(401).json({ error: 'Credenciales invalidas' });
     return;
   }
   const ok = await bcrypt.compare(password, rows[0].password_hash);
   if (!ok) {
+    logSecurityEvent('FAIL', ip, country, userAgent, { email, detail: 'motivo=credenciales' });
+    recordFailure(ip, country, userAgent);
     res.status(401).json({ error: 'Credenciales invalidas' });
     return;
   }
-  const token = jwt.sign({ sub: rows[0].id, email }, JWT_SECRET, { expiresIn: '7d' });
+  recordSuccess(ip);
+  logSecurityEvent('OK', ip, country, userAgent, { email });
+  const token = jwt.sign({ sub: rows[0].id, email }, JWT_SECRET, {
+    expiresIn: JWT_EXPIRES_IN,
+  } as jwt.SignOptions);
   res.json({ token, email });
 }
 

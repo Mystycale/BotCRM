@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, setToken } from '../api';
 
@@ -8,6 +8,11 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+
+  // Deja rastro (evento gris) de que alguien abrio la pantalla de login.
+  useEffect(() => {
+    fetch('/api/auth/visit', { method: 'POST' }).catch(() => {});
+  }, []);
 
   const submit = async (e) => {
     e.preventDefault();

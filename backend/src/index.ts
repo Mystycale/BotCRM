@@ -7,12 +7,18 @@ import { setIo } from './sockets';
 import { webhookRouter } from './routes/webhook';
 import { apiRouter } from './routes/api';
 import { startResumeWorker } from './services/pause';
+import { initSecurity } from './security/ipGuard';
+import { startSecurityPanel } from './security/panel';
 
 async function main(): Promise<void> {
   await migrate();
   await seedAdmin();
+  initSecurity();
+  startSecurityPanel();
 
   const app = express();
+  // Detras de nginx/cloudflared: habilita la lectura de cabeceras de proxy.
+  app.set('trust proxy', true);
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');

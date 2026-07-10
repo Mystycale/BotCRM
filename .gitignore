@@ -1,0 +1,25 @@
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Docker volumes (if ever mounted as local folders)
+pgdata/
+redisdata/
+
+# Security data (generado en runtime; se conserva el README, no los datos)
+backend/security/*.json
+backend/security/*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
