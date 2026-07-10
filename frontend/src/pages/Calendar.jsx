@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { ChevronLeft, ChevronRight, Plus, Bot } from 'lucide-react';
 import { api } from '../api';
 import { getSocket } from '../socket';
 
@@ -76,11 +77,11 @@ function Modal({ appointment, defaultDate, contacts, onClose, onSaved }) {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={onClose}>
       <form
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md space-y-3"
+        className="bg-white rounded-xl shadow-xl p-5 sm:p-6 w-full max-w-md space-y-3 max-h-[90vh] overflow-y-auto"
       >
         <h3 className="font-bold text-lg">{isEdit ? `Editar cita #${appointment.id}` : 'Nueva llamada'}</h3>
         {!isEdit && (
@@ -110,7 +111,7 @@ function Modal({ appointment, defaultDate, contacts, onClose, onSaved }) {
             required
           />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha y hora</label>
             <input
@@ -249,38 +250,45 @@ export default function Calendar() {
 
   return (
     <div className="h-full flex flex-col">
-      <header className="px-6 py-4 bg-white border-b flex items-center justify-between">
+      <header className="px-3 sm:px-6 py-3 sm:py-4 bg-white border-b flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <h2 className="text-xl font-bold">Calendario de llamadas</h2>
-          <span className="text-xs text-slate-400">🤖 = agendada por el bot</span>
+          <h2 className="text-lg sm:text-xl font-bold">Calendario</h2>
+          <span className="hidden sm:inline-flex items-center gap-1 text-xs text-slate-400">
+            <Bot size={12} /> = agendada por el bot
+          </span>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => move(-1)} className="px-3 py-1.5 rounded-lg border text-sm hover:bg-slate-50">←</button>
-          <span className="font-semibold text-sm w-40 text-center">
+          <button onClick={() => move(-1)} aria-label="Mes anterior" className="p-1.5 rounded-lg border hover:bg-slate-50">
+            <ChevronLeft size={16} />
+          </button>
+          <span className="font-semibold text-sm flex-1 sm:w-40 text-center">
             {MONTHS[cursor.month]} {cursor.year}
           </span>
-          <button onClick={() => move(1)} className="px-3 py-1.5 rounded-lg border text-sm hover:bg-slate-50">→</button>
+          <button onClick={() => move(1)} aria-label="Mes siguiente" className="p-1.5 rounded-lg border hover:bg-slate-50">
+            <ChevronRight size={16} />
+          </button>
           <button
             onClick={() => setModal({ defaultDate: null })}
-            className="ml-3 px-4 py-2 rounded-lg bg-wa-dark text-white text-sm font-semibold hover:bg-wa-deep"
+            aria-label="Nueva llamada"
+            className="ml-1 sm:ml-3 inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-wa-dark text-white text-sm font-semibold hover:bg-wa-deep"
           >
-            + Nueva llamada
+            <Plus size={16} /> <span className="hidden sm:inline">Nueva llamada</span>
           </button>
         </div>
       </header>
-      <div className="flex-1 overflow-y-auto p-6 grid gap-6 xl:grid-cols-[1fr_280px]">
-        <div className="bg-white rounded-xl shadow-sm p-4">
-          <div className="grid grid-cols-7 text-center text-xs font-semibold text-slate-500 mb-2">
+      <div className="flex-1 overflow-y-auto p-3 sm:p-6 grid gap-4 sm:gap-6 xl:grid-cols-[1fr_280px]">
+        <div className="bg-white rounded-xl shadow-sm p-2 sm:p-4">
+          <div className="grid grid-cols-7 text-center text-[10px] sm:text-xs font-semibold text-slate-500 mb-2">
             {WEEKDAYS.map((w) => (
-              <div key={w}>{w}</div>
+              <div key={w}>{w.slice(0, 3)}</div>
             ))}
           </div>
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-7 gap-0.5 sm:gap-1">
             {cells.map((d, i) => (
               <div
                 key={i}
                 onClick={() => d && setModal({ defaultDate: dateStr(d) })}
-                className={`min-h-[92px] rounded-lg border p-1.5 text-xs ${
+                className={`min-h-[56px] sm:min-h-[92px] rounded-lg border p-1 sm:p-1.5 text-[10px] sm:text-xs ${
                   d ? 'cursor-pointer hover:border-wa' : 'border-transparent'
                 } ${isToday(d) ? 'border-wa bg-green-50' : 'border-slate-100'}`}
               >
@@ -295,12 +303,14 @@ export default function Calendar() {
                             e.stopPropagation();
                             setModal({ appointment: a });
                           }}
-                          className={`rounded px-1.5 py-0.5 truncate ${STATUS_STYLES[a.status]}`}
+                          className={`flex items-center gap-0.5 rounded px-1 sm:px-1.5 py-0.5 truncate ${STATUS_STYLES[a.status]}`}
                           title={`${a.title} — ${a.contact_name || a.wa_id}`}
                         >
-                          {a.created_by === 'bot' && '🤖 '}
-                          {new Date(a.scheduled_at).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}{' '}
-                          {a.title}
+                          {a.created_by === 'bot' && <Bot size={9} className="shrink-0" />}
+                          <span className="hidden sm:inline">
+                            {new Date(a.scheduled_at).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}{' '}
+                          </span>
+                          <span className="truncate">{a.title}</span>
                         </div>
                       ))}
                     </div>
@@ -319,7 +329,10 @@ export default function Calendar() {
                 onClick={() => setModal({ appointment: a })}
                 className="border rounded-lg p-2.5 cursor-pointer hover:border-wa text-xs"
               >
-                <p className="font-semibold">{a.created_by === 'bot' && '🤖 '}{a.title}</p>
+                <p className="flex items-center gap-1 font-semibold">
+                  {a.created_by === 'bot' && <Bot size={12} className="shrink-0" />}
+                  {a.title}
+                </p>
                 <p className="text-slate-500">{a.contact_name || a.wa_id}</p>
                 <p className="text-slate-400 mt-1">
                   {new Date(a.scheduled_at).toLocaleString('es', {

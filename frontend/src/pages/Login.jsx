@@ -30,8 +30,8 @@ export default function Login() {
   };
 
   return (
-    <div className="h-full flex items-center justify-center bg-wa-deep">
-      <form onSubmit={submit} className="bg-white rounded-xl shadow-xl p-8 w-full max-w-sm">
+    <div className="h-full flex items-center justify-center bg-wa-deep px-4">
+      <form onSubmit={submit} className="bg-white rounded-xl shadow-xl p-6 sm:p-8 w-full max-w-sm">
         <h1 className="text-2xl font-bold text-wa-deep mb-1">BotCRM</h1>
         <p className="text-sm text-slate-500 mb-6">Panel de administración</p>
         <label className="block text-sm font-medium mb-1">Email</label>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Lock, Check, Eye, EyeOff } from 'lucide-react';
 import { api } from '../api';
 import { MODULES, BOT_PERMISSION_LABELS, parseModulesConfig } from '../modules';
 
@@ -31,9 +32,10 @@ function Field({ field, value, onChange }) {
           <button
             type="button"
             onClick={() => setShow(!show)}
-            className="px-3 rounded-lg border text-xs text-slate-500 hover:bg-slate-50"
+            aria-label={show ? 'Ocultar' : 'Ver'}
+            className="px-3 rounded-lg border text-slate-500 hover:bg-slate-50 shrink-0"
           >
-            {show ? 'Ocultar' : 'Ver'}
+            {show ? <EyeOff size={15} /> : <Eye size={15} />}
           </button>
         )}
       </div>
@@ -56,9 +58,9 @@ function ModulesSection({ config, onChange }) {
         {MODULES.map((m) => {
           const conf = config[m.id] || { enabled: true };
           return (
-            <div key={m.id} className="py-3 flex items-center gap-4 flex-wrap">
-              <span className="w-40 font-medium text-sm">
-                {m.icon} {m.label}
+            <div key={m.id} className="py-3 flex items-center gap-3 sm:gap-4 flex-wrap">
+              <span className="flex items-center gap-1.5 w-full sm:w-40 font-medium text-sm">
+                <m.icon size={16} className="text-slate-500 shrink-0" /> {m.label}
               </span>
               <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
                 <input
@@ -86,10 +88,10 @@ function ModulesSection({ config, onChange }) {
                 </div>
               )}
               {!m.botOptions && m.botFixed && (
-                <div className="flex items-center gap-2 ml-auto" title="El bot crea y actualiza oportunidades como parte del flujo de mensajes; este acceso no se puede desactivar.">
+                <div className="flex items-center gap-2 sm:ml-auto" title="El bot crea y actualiza oportunidades como parte del flujo de mensajes; este acceso no se puede desactivar.">
                   <span className="text-xs text-slate-500">Permiso del bot:</span>
-                  <span className="text-xs font-semibold bg-slate-100 text-slate-600 px-2 py-1.5 rounded-lg">
-                    🔒 {BOT_PERMISSION_LABELS[m.botFixed]} (fijo)
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold bg-slate-100 text-slate-600 px-2 py-1.5 rounded-lg">
+                    <Lock size={11} /> {BOT_PERMISSION_LABELS[m.botFixed]} (fijo)
                   </span>
                 </div>
               )}
@@ -146,21 +148,26 @@ export default function Settings() {
 
   return (
     <div className="h-full flex flex-col">
-      <header className="px-6 py-4 bg-white border-b flex items-center justify-between">
-        <h2 className="text-xl font-bold">Ajustes</h2>
-        <div className="flex items-center gap-3">
-          {saved && <span className="text-xs text-green-600 font-semibold">✓ Guardado (se actualizó el .env)</span>}
+      <header className="px-4 py-3 sm:px-6 sm:py-4 bg-white border-b flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg sm:text-xl font-bold">Ajustes</h2>
+        <div className="flex items-center gap-2 sm:gap-3">
+          {saved && (
+            <span className="inline-flex items-center gap-1 text-xs text-green-600 font-semibold">
+              <Check size={13} /> <span className="hidden sm:inline">Guardado (se actualizó el .env)</span>
+              <span className="sm:hidden">Guardado</span>
+            </span>
+          )}
           {error && <span className="text-xs text-red-600">{error}</span>}
           <button
             onClick={save}
             disabled={saving}
-            className="bg-wa-dark hover:bg-wa-deep text-white rounded-lg px-5 py-2 text-sm font-semibold disabled:opacity-50"
+            className="bg-wa-dark hover:bg-wa-deep text-white rounded-lg px-4 sm:px-5 py-2 text-sm font-semibold disabled:opacity-50"
           >
             {saving ? 'Guardando…' : 'Guardar cambios'}
           </button>
         </div>
       </header>
-      <div className="flex-1 overflow-y-auto p-6 grid gap-6 lg:grid-cols-2">
+      <div className="flex-1 overflow-y-auto p-3 sm:p-6 grid gap-4 sm:gap-6 lg:grid-cols-2">
         {modulesConf && <ModulesSection config={modulesConf} onChange={onModulesChange} />}
         <section className="bg-white rounded-xl shadow-sm p-5 space-y-4">
           <h3 className="font-semibold">Credenciales (Meta y Groq)</h3>

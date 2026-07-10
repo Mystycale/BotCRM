@@ -1,4 +1,5 @@
 import React from 'react';
+import { X, Plus } from 'lucide-react';
 
 export default function FieldsEditor({ fields, onChange }) {
   const entries = Object.entries(fields || {});
@@ -24,13 +25,15 @@ export default function FieldsEditor({ fields, onChange }) {
             value={v}
             onChange={(e) => update(i, k, e.target.value)}
             placeholder="Valor"
-            className="flex-1 border rounded-lg px-2 py-1.5 text-xs"
+            className="flex-1 min-w-0 border rounded-lg px-2 py-1.5 text-xs"
           />
-          <button type="button" onClick={() => removeRow(i)} className="text-red-500 text-xs px-1">✕</button>
+          <button type="button" onClick={() => removeRow(i)} aria-label="Quitar campo" className="text-red-500 px-1 shrink-0">
+            <X size={15} />
+          </button>
         </div>
       ))}
-      <button type="button" onClick={addRow} className="text-xs text-wa-dark hover:underline">
-        + Agregar campo
+      <button type="button" onClick={addRow} className="inline-flex items-center gap-1 text-xs text-wa-dark hover:underline">
+        <Plus size={13} /> Agregar campo
       </button>
     </div>
   );

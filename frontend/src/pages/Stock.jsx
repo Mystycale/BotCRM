@@ -1,11 +1,12 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { Wrench, Package, Gift, Search, X, Tag, Hourglass, Ban, Plus } from 'lucide-react';
 import { api } from '../api';
 import { getSocket } from '../socket';
 
 const TABS = [
-  { id: 'servicio', label: '🛠️ Servicios' },
-  { id: 'producto', label: '📦 Productos' },
-  { id: 'combo', label: '🎁 Combos' },
+  { id: 'servicio', label: 'Servicios', icon: Wrench },
+  { id: 'producto', label: 'Productos', icon: Package },
+  { id: 'combo', label: 'Combos', icon: Gift },
 ];
 
 function fmtPrice(p) {
@@ -69,7 +70,7 @@ function ItemModal({ kind, item, onClose, onSaved }) {
       <form
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md space-y-3"
+        className="bg-white rounded-xl shadow-xl p-5 sm:p-6 w-full max-w-md space-y-3 max-h-[90vh] overflow-y-auto"
       >
         <h3 className="font-bold text-lg">
           {isEdit ? `Editar ${kind}` : kind === 'servicio' ? 'Nuevo servicio' : 'Nuevo producto'}
@@ -78,7 +79,7 @@ function ItemModal({ kind, item, onClose, onSaved }) {
           <label className="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
           <input value={form.name} onChange={(e) => set('name', e.target.value)} className="w-full border rounded-lg px-3 py-2 text-sm" required />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Precio (USD, vacío = a cotizar)</label>
             <input type="number" min="0" step="0.01" value={form.price} onChange={(e) => set('price', e.target.value)} className="w-full border rounded-lg px-3 py-2 text-sm" />
@@ -198,10 +199,10 @@ function ComboModal({ combo, allItems, onClose, onSaved }) {
       <form
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-xl shadow-xl p-6 w-full max-w-lg space-y-3 max-h-[90vh] overflow-y-auto"
+        className="bg-white rounded-xl shadow-xl p-5 sm:p-6 w-full max-w-lg space-y-3 max-h-[90vh] overflow-y-auto"
       >
         <h3 className="font-bold text-lg">{isEdit ? `Editar combo` : 'Nuevo combo'}</h3>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Nombre del combo</label>
             <input value={form.name} onChange={(e) => set('name', e.target.value)} className="w-full border rounded-lg px-3 py-2 text-sm" required />
@@ -218,10 +219,11 @@ function ComboModal({ combo, allItems, onClose, onSaved }) {
           <div className="border rounded-lg max-h-44 overflow-y-auto divide-y">
             {allItems.filter((i) => i.active).map((i) => {
               const sel = form.items.find((s) => s.item_id === i.id);
+              const KindIcon = i.kind === 'servicio' ? Wrench : Package;
               return (
                 <div key={i.id} className="flex items-center gap-2 px-3 py-2 text-sm">
                   <input type="checkbox" checked={Boolean(sel)} onChange={() => toggleItem(i.id)} />
-                  <span className="text-xs text-slate-400">{i.kind === 'servicio' ? '🛠️' : '📦'}</span>
+                  <KindIcon size={13} className="text-slate-400 shrink-0" />
                   <span className="flex-1 truncate">{i.name}</span>
                   <span className="text-xs text-slate-400">{fmtPrice(i.price)}</span>
                   {sel && (
@@ -245,9 +247,9 @@ function ComboModal({ combo, allItems, onClose, onSaved }) {
           <textarea value={form.description} onChange={(e) => set('description', e.target.value)} className="w-full border rounded-lg px-3 py-2 text-sm h-20 resize-none" />
         </div>
         <div className="flex items-center gap-4">
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex items-center gap-1.5 text-sm">
             <input type="checkbox" checked={form.limited_time} onChange={(e) => set('limited_time', e.target.checked)} />
-            ⏳ Especial por tiempo limitado
+            <Hourglass size={14} className="text-slate-500" /> Especial por tiempo limitado
           </label>
           {form.limited_time && (
             <input
@@ -331,33 +333,38 @@ export default function Stock() {
 
   return (
     <div className="h-full flex flex-col">
-      <header className="px-6 py-4 bg-white border-b flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-bold">Stock</h2>
-          <p className="text-xs text-slate-500">El bot lee este catálogo (solo lo activo y no vencido) para responder al cliente</p>
+      <header className="px-4 py-3 sm:px-6 sm:py-4 bg-white border-b flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg sm:text-xl font-bold">Stock</h2>
+          <p className="text-xs text-slate-500 hidden sm:block">El bot lee este catálogo (solo lo activo y no vencido) para responder al cliente</p>
         </div>
         <button
           onClick={() => setModal(tab === 'combo' ? { type: 'combo' } : { type: 'item' })}
-          className="px-4 py-2 rounded-lg bg-wa-dark text-white text-sm font-semibold hover:bg-wa-deep"
+          aria-label={tab === 'servicio' ? 'Nuevo servicio' : tab === 'producto' ? 'Nuevo producto' : 'Nuevo combo'}
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-wa-dark text-white text-sm font-semibold hover:bg-wa-deep"
         >
-          {tab === 'servicio' ? '+ Nuevo servicio' : tab === 'producto' ? '+ Nuevo producto' : '+ Nuevo combo'}
+          <Plus size={16} />
+          <span className="hidden sm:inline">
+            {tab === 'servicio' ? 'Nuevo servicio' : tab === 'producto' ? 'Nuevo producto' : 'Nuevo combo'}
+          </span>
         </button>
       </header>
-      <div className="px-6 pt-4 flex flex-wrap items-center gap-2">
+      <div className="px-3 sm:px-6 pt-3 sm:pt-4 flex flex-wrap items-center gap-2">
         {TABS.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold ${
+            className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg text-sm font-semibold ${
               tab === t.id ? 'bg-wa-dark text-white' : 'bg-white border hover:bg-slate-50'
             }`}
           >
+            <t.icon size={14} />
             {t.label} ({t.id === 'combo' ? combos.length : items.filter((i) => i.kind === t.id).length})
           </button>
         ))}
-        <div className="flex-1 min-w-[200px] flex items-center gap-2 justify-end">
-          <div className="relative flex-1 max-w-xs">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
+        <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] flex items-center gap-2 sm:justify-end order-last sm:order-none">
+          <div className="relative flex-1 sm:max-w-xs">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -367,28 +374,28 @@ export default function Stock() {
             {search && (
               <button
                 onClick={() => setSearch('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-sm"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                 title="Limpiar búsqueda"
               >
-                ✕
+                <X size={15} />
               </button>
             )}
           </div>
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value)}
-            className="border rounded-lg px-3 py-2 text-sm bg-white"
+            className="border rounded-lg px-2 sm:px-3 py-2 text-sm bg-white"
             title="Ordenar por"
           >
-            <option value="recientes">Más recientes primero</option>
-            <option value="antiguos">Más antiguos primero</option>
+            <option value="recientes">Más recientes</option>
+            <option value="antiguos">Más antiguos</option>
             <option value="nombre">Nombre (A-Z)</option>
           </select>
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto p-3 sm:p-6">
         {tab !== 'combo' ? (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {visibleItems.map((i) => (
               <div
                 key={i.id}
@@ -404,7 +411,11 @@ export default function Stock() {
                     {i.stock_qty > 0 ? `${i.stock_qty} en almacén` : 'AGOTADO'}
                   </p>
                 )}
-                {i.discount && <p className="text-xs text-amber-600 font-semibold">🏷️ {i.discount}</p>}
+                {i.discount && (
+                  <p className="flex items-center gap-1 text-xs text-amber-600 font-semibold">
+                    <Tag size={11} /> {i.discount}
+                  </p>
+                )}
                 {i.description && <p className="text-xs text-slate-400 line-clamp-2 mt-1">{i.description}</p>}
                 {!i.active && <p className="text-[10px] text-slate-400 mt-1">Inactivo (oculto para el bot)</p>}
               </div>
@@ -418,20 +429,31 @@ export default function Stock() {
             )}
           </div>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
             {visibleCombos.map((c) => (
               <div
                 key={c.id}
                 onClick={() => setModal({ type: 'combo', combo: c })}
                 className={`bg-white rounded-xl p-4 shadow-sm cursor-pointer hover:shadow-md transition-shadow ${!c.active || isExpired(c) ? 'opacity-50' : ''}`}
               >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-semibold text-sm truncate">🎁 {c.name}</span>
+                <div className="flex items-center justify-between mb-1 gap-2">
+                  <span className="flex items-center gap-1.5 font-semibold text-sm truncate">
+                    <Gift size={14} className="text-wa-dark shrink-0" /> {c.name}
+                  </span>
                   <span className="text-sm font-bold text-wa-dark shrink-0">{fmtPrice(c.price)}</span>
                 </div>
                 {c.limited_time && c.expires_at && (
-                  <p className={`text-xs font-semibold ${isExpired(c) ? 'text-red-600' : 'text-amber-600'}`}>
-                    {isExpired(c) ? '⛔ VENCIDO' : `⏳ Hasta ${new Date(c.expires_at).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}
+                  <p className={`flex items-center gap-1 text-xs font-semibold ${isExpired(c) ? 'text-red-600' : 'text-amber-600'}`}>
+                    {isExpired(c) ? (
+                      <>
+                        <Ban size={11} /> VENCIDO
+                      </>
+                    ) : (
+                      <>
+                        <Hourglass size={11} /> Hasta{' '}
+                        {new Date(c.expires_at).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      </>
+                    )}
                   </p>
                 )}
                 <p className="text-xs text-slate-500 mt-1">

@@ -1,19 +1,24 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Bot, User, Ban, PauseCircle } from 'lucide-react';
 import { api } from '../api';
 import { getSocket } from '../socket';
 
 function Bubble({ m }) {
   const isIn = m.direction === 'in';
-  const senderLabel = m.sender === 'cliente' ? '' : m.sender === 'bot' ? '🤖 Bot' : '🧑 Asesor';
   return (
     <div className={`flex ${isIn ? 'justify-start' : 'justify-end'}`}>
       <div
-        className={`max-w-[70%] rounded-xl px-3 py-2 text-sm shadow-sm ${
+        className={`max-w-[88%] sm:max-w-[70%] rounded-xl px-3 py-2 text-sm shadow-sm ${
           isIn ? 'bg-white' : m.sender === 'bot' ? 'bg-green-100' : 'bg-sky-100'
         }`}
       >
-        {senderLabel && <p className="text-[10px] font-semibold text-slate-500 mb-0.5">{senderLabel}</p>}
+        {m.sender !== 'cliente' && (
+          <p className="flex items-center gap-1 text-[10px] font-semibold text-slate-500 mb-0.5">
+            {m.sender === 'bot' ? <Bot size={11} /> : <User size={11} />}
+            {m.sender === 'bot' ? 'Bot' : 'Asesor'}
+          </p>
+        )}
         <p className="whitespace-pre-wrap">{m.content}</p>
         {m.transcription && (
           <p className="mt-1 text-xs italic text-slate-500 border-l-2 border-slate-300 pl-2">
@@ -30,6 +35,7 @@ function Bubble({ m }) {
 
 export default function Chat() {
   const { opportunityId } = useParams();
+  const navigate = useNavigate();
   const oppId = Number(opportunityId);
   const [opp, setOpp] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -97,51 +103,69 @@ export default function Chat() {
 
   if (!opp) return <div className="p-6 text-slate-500">Cargando…</div>;
 
+  const pauseLabel = opp.bot_paused
+    ? opp.paused_reason === 'seguridad'
+      ? 'Bloqueado por seguridad'
+      : `Bot pausado${opp.paused_reason === 'humano_escribiendo' ? ' (escribiendo)' : ''}`
+    : 'IA activa';
+
   return (
     <div className="h-full flex flex-col">
-      <header className="px-6 py-3 bg-white border-b flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="font-bold truncate">
+      <header className="px-3 sm:px-6 py-2.5 sm:py-3 bg-white border-b flex items-center gap-2 sm:gap-4">
+        <button
+          onClick={() => navigate('/')}
+          aria-label="Volver al Kanban"
+          className="shrink-0 p-1.5 -ml-1 rounded-lg hover:bg-slate-100 text-slate-500"
+        >
+          <ArrowLeft size={20} />
+        </button>
+        <div className="min-w-0 flex-1">
+          <h2 className="font-bold truncate text-sm sm:text-base">
             {opp.contact_name || opp.wa_id}{' '}
             <span className="text-xs font-normal text-slate-400">· Oportunidad #{opp.id}</span>
           </h2>
-          <p className="text-xs text-slate-500 truncate">{opp.summary || 'Sin resumen todavía'}</p>
+          <p className="text-xs text-slate-500 truncate hidden sm:block">{opp.summary || 'Sin resumen todavía'}</p>
         </div>
-        <div className="flex items-center gap-3 shrink-0">
-          <Link to={`/contacts/${opp.contact_id}`} className="text-xs text-wa-dark hover:underline">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <Link to={`/contacts/${opp.contact_id}`} className="hidden sm:inline text-xs text-wa-dark hover:underline">
             Ver cliente
           </Link>
           <button
             onClick={togglePause}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            aria-label={`${pauseLabel} — click para ${opp.bot_paused ? 'reactivar' : 'pausar'}`}
+            title={`${pauseLabel} — click para ${opp.bot_paused ? 'reactivar' : 'pausar'}`}
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               opp.bot_paused
                 ? 'bg-red-100 text-red-700 hover:bg-red-200'
                 : 'bg-green-100 text-green-700 hover:bg-green-200'
             }`}
           >
-            {opp.bot_paused
-              ? `${opp.paused_reason === 'seguridad' ? '🚫 Bloqueado por seguridad' : `⏸️ Bot pausado${opp.paused_reason === 'humano_escribiendo' ? ' (escribiendo)' : ''}`} — reactivar`
-              : '🤖 IA activa — pausar'}
+            {opp.bot_paused ? (
+              opp.paused_reason === 'seguridad' ? <Ban size={14} /> : <PauseCircle size={14} />
+            ) : (
+              <Bot size={14} />
+            )}
+            <span className="hidden sm:inline">{pauseLabel} — {opp.bot_paused ? 'reactivar' : 'pausar'}</span>
           </button>
         </div>
       </header>
-      <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-[#e5ddd5]">
+      <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2 bg-[#e5ddd5]">
         {messages.map((m) => (
           <Bubble key={m.id} m={m} />
         ))}
         <div ref={bottomRef} />
       </div>
-      <form onSubmit={send} className="p-3 bg-white border-t flex gap-2">
+      <form onSubmit={send} className="p-2.5 sm:p-3 bg-white border-t flex gap-2">
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Escribir como asesor humano (pausa el bot por 2 min)…"
-          className="flex-1 border rounded-full px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-wa"
+          placeholder="Escribir como asesor (pausa el bot 2 min)…"
+          className="flex-1 min-w-0 border rounded-full px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-wa"
         />
         <button
           type="submit"
           disabled={sending || !text.trim()}
-          className="bg-wa-dark hover:bg-wa-deep text-white rounded-full px-5 py-2 text-sm font-semibold transition-colors disabled:opacity-50"
+          className="bg-wa-dark hover:bg-wa-deep text-white rounded-full px-4 sm:px-5 py-2 text-sm font-semibold transition-colors disabled:opacity-50 shrink-0"
         >
           Enviar
         </button>

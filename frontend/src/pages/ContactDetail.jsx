@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, PauseCircle, Bot, Plus, Check } from 'lucide-react';
 import { api } from '../api';
 import FieldsEditor from '../components/FieldsEditor';
 
@@ -47,7 +48,11 @@ function EditContactForm({ contact, onSaved }) {
       <div className="flex items-center justify-between">
         <h3 className="font-semibold text-sm">Datos del cliente</h3>
         <div className="flex items-center gap-3">
-          {saved && <span className="text-xs text-green-600 font-semibold">✓ Guardado</span>}
+          {saved && (
+            <span className="inline-flex items-center gap-1 text-xs text-green-600 font-semibold">
+              <Check size={13} /> Guardado
+            </span>
+          )}
           {error && <span className="text-xs text-red-600">{error}</span>}
           <button
             type="submit"
@@ -139,31 +144,45 @@ export default function ContactDetail() {
 
   return (
     <div className="h-full flex flex-col">
-      <header className="px-6 py-4 bg-white border-b flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-bold">{contact.name || 'Sin nombre'}</h2>
-          <p className="text-sm text-slate-500">{contact.wa_id}</p>
+      <header className="px-3 sm:px-6 py-3 sm:py-4 bg-white border-b flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            onClick={() => navigate(-1)}
+            aria-label="Volver"
+            className="shrink-0 p-1.5 -ml-1 rounded-lg hover:bg-slate-100 text-slate-500 sm:hidden"
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-bold truncate">{contact.name || 'Sin nombre'}</h2>
+            <p className="text-sm text-slate-500 truncate">{contact.wa_id}</p>
+          </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 shrink-0">
           <button
             onClick={togglePause}
-            className={`px-3 py-2 rounded-lg text-sm font-semibold ${
+            aria-label={contact.bot_status.is_paused ? 'Bot pausado — reactivar' : 'IA activa — pausar'}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold ${
               contact.bot_status.is_paused
                 ? 'bg-red-100 text-red-700 hover:bg-red-200'
                 : 'bg-green-100 text-green-700 hover:bg-green-200'
             }`}
           >
-            {contact.bot_status.is_paused ? '⏸️ Bot pausado — reactivar' : '🤖 IA activa — pausar'}
+            {contact.bot_status.is_paused ? <PauseCircle size={16} /> : <Bot size={16} />}
+            <span className="hidden sm:inline">
+              {contact.bot_status.is_paused ? 'Bot pausado — reactivar' : 'IA activa — pausar'}
+            </span>
           </button>
           <button
             onClick={newOpportunity}
-            className="px-3 py-2 rounded-lg text-sm font-semibold bg-wa-dark text-white hover:bg-wa-deep"
+            aria-label="Nueva oportunidad"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold bg-wa-dark text-white hover:bg-wa-deep"
           >
-            + Nueva oportunidad
+            <Plus size={16} /> <span className="hidden sm:inline">Nueva oportunidad</span>
           </button>
         </div>
       </header>
-      <div className="flex-1 overflow-y-auto p-6 space-y-4">
+      <div className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4">
         <EditContactForm contact={contact} onSaved={load} />
         <h3 className="font-semibold text-slate-600 text-sm uppercase">
           Historial de oportunidades ({contact.opportunities.length})

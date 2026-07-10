@@ -6,8 +6,31 @@ html, body, #root {
   height: 100%;
 }
 
+html, body {
+  overflow-x: hidden;
+  overscroll-behavior-y: none;
+}
+
 body {
   @apply bg-slate-100 text-slate-800 antialiased;
+  /* Evita que el contenido quede detras de notches/barras del sistema */
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Objetivos tactiles comodos en pantallas touch (mobile/tablet) */
+@media (pointer: coarse) {
+  button, input, select, textarea {
+    min-height: 2.25rem;
+  }
+}
+
+.snap-x-mandatory {
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+}
+.snap-center {
+  scroll-snap-align: center;
 }
 
 @keyframes pulse-flow {

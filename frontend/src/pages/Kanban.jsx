@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { useNavigate } from 'react-router-dom';
+import { PauseCircle } from 'lucide-react';
 import { api } from '../api';
 import { getSocket } from '../socket';
 
@@ -47,12 +48,12 @@ export default function Kanban() {
 
   return (
     <div className="h-full flex flex-col">
-      <header className="px-6 py-4 bg-white border-b">
-        <h2 className="text-xl font-bold">Oportunidades</h2>
+      <header className="px-4 py-3 sm:px-6 sm:py-4 bg-white border-b">
+        <h2 className="text-lg sm:text-xl font-bold">Oportunidades</h2>
       </header>
-      <div className="flex-1 overflow-x-auto p-4">
+      <div className="flex-1 overflow-x-auto overflow-y-hidden p-3 sm:p-4 snap-x-mandatory">
         <DragDropContext onDragEnd={onDragEnd}>
-          <div className="flex gap-4 h-full min-w-max">
+          <div className="flex gap-3 sm:gap-4 h-full min-w-max">
             {STAGES.map((stage) => {
               const cards = items.filter((o) => o.stage === stage.id);
               return (
@@ -61,7 +62,7 @@ export default function Kanban() {
                     <div
                       ref={provided.innerRef}
                       {...provided.droppableProps}
-                      className={`w-72 flex flex-col rounded-xl bg-slate-200/70 border-t-4 ${stage.color} ${
+                      className={`w-[82vw] max-w-[300px] sm:w-72 snap-center flex flex-col rounded-xl bg-slate-200/70 border-t-4 ${stage.color} ${
                         snapshot.isDraggingOver ? 'bg-slate-300/70' : ''
                       }`}
                     >
@@ -87,7 +88,7 @@ export default function Kanban() {
                                     {o.contact_name || o.wa_id}
                                   </span>
                                   {o.bot_paused && (
-                                    <span title="Bot pausado" className="text-xs">⏸️</span>
+                                    <PauseCircle size={14} className="text-slate-400 shrink-0" aria-label="Bot pausado" />
                                   )}
                                 </div>
                                 <p className="text-xs text-slate-500 line-clamp-3">

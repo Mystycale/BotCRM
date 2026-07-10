@@ -1,14 +1,17 @@
+import { LayoutDashboard, Users, Calendar, FolderKanban, Package, Activity } from 'lucide-react';
+
 // Catalogo de modulos gestionables desde Ajustes.
 // path: prefijo de ruta para el guard del sidebar.
+// icon: referencia al COMPONENTE (no JSX) — se renderiza como <m.icon />.
 // botOptions: niveles de permiso del bot disponibles (null = el bot no usa este modulo).
 export const MODULES = [
   // botFixed: el bot tiene ese permiso siempre (nucleo del flujo, no configurable).
-  { id: 'kanban', label: 'Kanban', icon: '📋', path: '/', botOptions: null, botFixed: 'read_write' },
-  { id: 'contacts', label: 'Clientes', icon: '👥', path: '/contacts', botOptions: ['none', 'read', 'read_write'] },
-  { id: 'calendar', label: 'Calendario', icon: '📅', path: '/calendar', botOptions: ['none', 'read', 'read_write'] },
-  { id: 'projects', label: 'Proyectos', icon: '📁', path: '/projects', botOptions: ['none', 'read'] },
-  { id: 'stock', label: 'Stock', icon: '📦', path: '/stock', botOptions: ['none', 'read'] },
-  { id: 'dashboard', label: 'Monitor', icon: '🟢', path: '/dashboard', botOptions: null },
+  { id: 'kanban', label: 'Kanban', icon: LayoutDashboard, path: '/', botOptions: null, botFixed: 'read_write' },
+  { id: 'contacts', label: 'Clientes', icon: Users, path: '/contacts', botOptions: ['none', 'read', 'read_write'] },
+  { id: 'calendar', label: 'Calendario', icon: Calendar, path: '/calendar', botOptions: ['none', 'read', 'read_write'] },
+  { id: 'projects', label: 'Proyectos', icon: FolderKanban, path: '/projects', botOptions: ['none', 'read'] },
+  { id: 'stock', label: 'Stock', icon: Package, path: '/stock', botOptions: ['none', 'read'] },
+  { id: 'dashboard', label: 'Monitor', icon: Activity, path: '/dashboard', botOptions: null },
 ];
 
 export const BOT_PERMISSION_LABELS = {

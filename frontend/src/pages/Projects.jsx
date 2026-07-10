@@ -1,7 +1,9 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
+import { Smartphone, Plus } from 'lucide-react';
 import { api } from '../api';
 import { getSocket } from '../socket';
+import FieldsEditor from '../components/FieldsEditor';
 
 const STATUSES = [
   { id: 'pendiente', label: 'Pendiente', color: 'border-slate-400' },
@@ -10,42 +12,6 @@ const STATUSES = [
   { id: 'finalizado', label: 'Finalizado', color: 'border-green-500' },
   { id: 'cancelado', label: 'Cancelado', color: 'border-red-400' },
 ];
-
-function FieldsEditor({ fields, onChange }) {
-  const entries = Object.entries(fields);
-  const update = (idx, key, value) => {
-    const next = entries.map(([k, v], i) => (i === idx ? [key, value] : [k, v]));
-    onChange(Object.fromEntries(next.filter(([k]) => k !== '')));
-  };
-  const addRow = () => onChange({ ...fields, '': '' });
-  const removeRow = (idx) => {
-    onChange(Object.fromEntries(entries.filter((_, i) => i !== idx)));
-  };
-  return (
-    <div className="space-y-2">
-      {entries.map(([k, v], i) => (
-        <div key={i} className="flex gap-2">
-          <input
-            value={k}
-            onChange={(e) => update(i, e.target.value, v)}
-            placeholder="Campo (ej: Dominio)"
-            className="w-2/5 border rounded-lg px-2 py-1.5 text-xs"
-          />
-          <input
-            value={v}
-            onChange={(e) => update(i, k, e.target.value)}
-            placeholder="Valor (ej: cliente.com)"
-            className="flex-1 border rounded-lg px-2 py-1.5 text-xs"
-          />
-          <button type="button" onClick={() => removeRow(i)} className="text-red-500 text-xs px-1">✕</button>
-        </div>
-      ))}
-      <button type="button" onClick={addRow} className="text-xs text-wa-dark hover:underline">
-        + Agregar campo
-      </button>
-    </div>
-  );
-}
 
 function Modal({ project, contacts, onClose, onSaved }) {
   const isEdit = Boolean(project);
@@ -102,14 +68,14 @@ function Modal({ project, contacts, onClose, onSaved }) {
       <form
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-xl shadow-xl p-6 w-full max-w-lg space-y-3 max-h-[90vh] overflow-y-auto"
+        className="bg-white rounded-xl shadow-xl p-5 sm:p-6 w-full max-w-lg space-y-3 max-h-[90vh] overflow-y-auto"
       >
         <h3 className="font-bold text-lg">{isEdit ? `Editar proyecto #${project.id}` : 'Nuevo proyecto'}</h3>
         <div>
           <label className="block text-xs font-semibold text-slate-600 mb-1">Cliente</label>
           {isEdit ? (
-            <p className="text-sm border rounded-lg px-3 py-2 bg-slate-50">
-              {project.contact_name || project.wa_id} · 📱 {project.wa_id}
+            <p className="flex items-center gap-1.5 text-sm border rounded-lg px-3 py-2 bg-slate-50">
+              {project.contact_name || project.wa_id} · <Smartphone size={13} className="text-slate-400" /> {project.wa_id}
             </p>
           ) : (
             <>
@@ -126,12 +92,14 @@ function Modal({ project, contacts, onClose, onSaved }) {
                 ))}
               </select>
               {selectedContact && (
-                <p className="text-xs text-slate-400 mt-1">📱 Teléfono: {selectedContact.wa_id}</p>
+                <p className="flex items-center gap-1 text-xs text-slate-400 mt-1">
+                  <Smartphone size={12} /> Teléfono: {selectedContact.wa_id}
+                </p>
               )}
             </>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Nombre del proyecto</label>
             <input
@@ -233,25 +201,26 @@ export default function Projects() {
 
   return (
     <div className="h-full flex flex-col">
-      <header className="px-6 py-4 bg-white border-b flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-bold">Proyectos</h2>
-          <p className="text-xs text-slate-500">
+      <header className="px-4 py-3 sm:px-6 sm:py-4 bg-white border-b flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg sm:text-xl font-bold">Proyectos</h2>
+          <p className="text-xs text-slate-500 hidden sm:block">
             El bot puede consultar estos datos si el propio cliente le pregunta por su proyecto
           </p>
         </div>
         <button
           onClick={() => setModal({})}
           disabled={contacts.length === 0}
-          className="px-4 py-2 rounded-lg bg-wa-dark text-white text-sm font-semibold hover:bg-wa-deep disabled:opacity-50"
+          aria-label="Nuevo proyecto"
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-wa-dark text-white text-sm font-semibold hover:bg-wa-deep disabled:opacity-50"
           title={contacts.length === 0 ? 'Aún no hay clientes registrados' : ''}
         >
-          + Nuevo proyecto
+          <Plus size={16} /> <span className="hidden sm:inline">Nuevo proyecto</span>
         </button>
       </header>
-      <div className="flex-1 overflow-x-auto p-4">
+      <div className="flex-1 overflow-x-auto overflow-y-hidden p-3 sm:p-4 snap-x-mandatory">
         <DragDropContext onDragEnd={onDragEnd}>
-          <div className="flex gap-4 h-full min-w-max">
+          <div className="flex gap-3 sm:gap-4 h-full min-w-max">
             {STATUSES.map((stage) => {
               const cards = projects.filter((p) => p.status === stage.id);
               return (
@@ -260,7 +229,7 @@ export default function Projects() {
                     <div
                       ref={provided.innerRef}
                       {...provided.droppableProps}
-                      className={`w-72 flex flex-col rounded-xl bg-slate-200/70 border-t-4 ${stage.color} ${
+                      className={`w-[82vw] max-w-[300px] sm:w-72 snap-center flex flex-col rounded-xl bg-slate-200/70 border-t-4 ${stage.color} ${
                         snapshot.isDraggingOver ? 'bg-slate-300/70' : ''
                       }`}
                     >
@@ -282,8 +251,8 @@ export default function Projects() {
                                 }`}
                               >
                                 <p className="font-semibold text-sm truncate">{p.name}</p>
-                                <p className="text-xs text-slate-500 truncate">
-                                  {p.contact_name || 'Sin nombre'} · 📱 {p.wa_id}
+                                <p className="flex items-center gap-1 text-xs text-slate-500 truncate">
+                                  {p.contact_name || 'Sin nombre'} · <Smartphone size={11} className="shrink-0" /> {p.wa_id}
                                 </p>
                                 {p.description && (
                                   <p className="text-xs text-slate-400 line-clamp-2 mt-1">{p.description}</p>
