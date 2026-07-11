@@ -11,11 +11,12 @@ export const updateContactTool: ToolDefinition = {
   function: {
     name: 'actualizar_datos_cliente',
     description:
-      'Guarda o corrige datos del cliente con el que estas hablando (nombre, email, empresa o campos personalizados) cuando el cliente te los proporcione en la conversacion. Usala solo con datos que el propio cliente te haya dado explicitamente.',
+      'Guarda o corrige datos del cliente con el que estas hablando (nombre, telefono, email, empresa o campos personalizados) cuando el cliente te los proporcione en la conversacion. Usala solo con datos que el propio cliente te haya dado explicitamente.',
     parameters: {
       type: 'object',
       properties: {
         nombre: { type: 'string', description: 'Nombre completo del cliente' },
+        telefono: { type: 'string', description: 'Numero de telefono de contacto del cliente (con codigo de pais si lo dio)' },
         email: { type: 'string', description: 'Correo electronico del cliente' },
         empresa: { type: 'string', description: 'Nombre de la empresa del cliente' },
         campos_personalizados: {
@@ -37,9 +38,10 @@ function clean(value: unknown, maxLen = 200): string | null {
 
 export async function updateContactFromBot(
   contactId: number,
-  args: { nombre?: unknown; email?: unknown; empresa?: unknown; campos_personalizados?: unknown }
+  args: { nombre?: unknown; telefono?: unknown; email?: unknown; empresa?: unknown; campos_personalizados?: unknown }
 ): Promise<string> {
   const nombre = clean(args.nombre);
+  const telefono = clean(args.telefono, 40);
   const email = clean(args.email);
   const empresa = clean(args.empresa);
 
@@ -52,6 +54,12 @@ export async function updateContactFromBot(
       if (key && val) campos[key] = val;
     }
     if (Object.keys(campos).length === 0) campos = null;
+  }
+
+  // El telefono de contacto va a custom_fields: el wa_id (identidad del canal)
+  // es inmutable, y en el canal web ni siquiera es un numero real.
+  if (telefono) {
+    campos = { ...(campos || {}), ['Teléfono']: telefono };
   }
 
   if (!nombre && !email && !empresa && !campos) {

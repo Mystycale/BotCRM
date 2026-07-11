@@ -1,4 +1,4 @@
-import { LayoutDashboard, Users, Calendar, FolderKanban, Package, Activity } from 'lucide-react';
+import { LayoutDashboard, Users, Calendar, FolderKanban, Package, Activity, MessagesSquare } from 'lucide-react';
 
 // Catalogo de modulos gestionables desde Ajustes.
 // path: prefijo de ruta para el guard del sidebar.
@@ -7,6 +7,7 @@ import { LayoutDashboard, Users, Calendar, FolderKanban, Package, Activity } fro
 export const MODULES = [
   // botFixed: el bot tiene ese permiso siempre (nucleo del flujo, no configurable).
   { id: 'kanban', label: 'Kanban', icon: LayoutDashboard, path: '/', botOptions: null, botFixed: 'read_write' },
+  { id: 'conversations', label: 'Conversaciones', icon: MessagesSquare, path: '/conversations', botOptions: null },
   { id: 'contacts', label: 'Clientes', icon: Users, path: '/contacts', botOptions: ['none', 'read', 'read_write'] },
   { id: 'calendar', label: 'Calendario', icon: Calendar, path: '/calendar', botOptions: ['none', 'read', 'read_write'] },
   { id: 'projects', label: 'Proyectos', icon: FolderKanban, path: '/projects', botOptions: ['none', 'read'] },
@@ -22,6 +23,7 @@ export const BOT_PERMISSION_LABELS = {
 
 export const DEFAULT_MODULES_CONFIG = {
   kanban: { enabled: true, bot: 'read_write' },
+  conversations: { enabled: true },
   contacts: { enabled: true, bot: 'read_write' },
   calendar: { enabled: true, bot: 'read_write' },
   projects: { enabled: true, bot: 'read' },

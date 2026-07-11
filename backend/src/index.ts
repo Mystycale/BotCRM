@@ -6,6 +6,7 @@ import { migrate, seedAdmin } from './db';
 import { setIo } from './sockets';
 import { webhookRouter } from './routes/webhook';
 import { apiRouter } from './routes/api';
+import { publicApiRouter } from './routes/publicApi';
 import { startResumeWorker } from './services/pause';
 import { initSecurity } from './security/ipGuard';
 import { startSecurityPanel } from './security/panel';
@@ -42,6 +43,9 @@ async function main(): Promise<void> {
 
   app.use('/webhook', webhookRouter);
   app.use('/api', apiRouter);
+  // API publica para integraciones externas (tokens propios, CORS abierto,
+  // rate-limit por token). Aislada del /api administrativo.
+  app.use('/v1', publicApiRouter);
 
   // Manejador de errores: nunca filtra stack traces al cliente.
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {

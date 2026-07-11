@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { useNavigate } from 'react-router-dom';
-import { PauseCircle } from 'lucide-react';
+import { PauseCircle, Globe } from 'lucide-react';
 import { api } from '../api';
 import { getSocket } from '../socket';
 
@@ -83,8 +83,11 @@ export default function Kanban() {
                                   snap.isDragging ? 'rotate-1 shadow-lg' : ''
                                 }`}
                               >
-                                <div className="flex items-center justify-between mb-1">
-                                  <span className="font-semibold text-sm truncate">
+                                <div className="flex items-center justify-between gap-1 mb-1">
+                                  <span className="flex items-center gap-1 font-semibold text-sm truncate">
+                                    {o.channel === 'web' && (
+                                      <Globe size={12} className="text-sky-500 shrink-0" aria-label="Canal web" />
+                                    )}
                                     {o.contact_name || o.wa_id}
                                   </span>
                                   {o.bot_paused && (

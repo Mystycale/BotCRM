@@ -5,6 +5,7 @@ import { getAllSettings, saveSettings, EDITABLE_KEYS } from '../settings';
 import { sendText } from '../services/whatsapp';
 import { setManualPause, onHumanMessage, getBotStatus } from '../services/pause';
 import { createAppointment } from '../services/calendar';
+import { createToken, listTokens, deleteToken, sanitizePermissions } from '../services/apiTokens';
 import { regenerateSummary } from '../services/summary';
 import { emit } from '../sockets';
 import { logEvent } from '../events';
@@ -33,7 +34,7 @@ apiRouter.use(requireAuth);
 // ---- Tablero Kanban ----
 apiRouter.get('/board', async (_req: Request, res: Response) => {
   const { rows } = await pool.query(
-    `SELECT o.*, c.wa_id, c.name AS contact_name,
+    `SELECT o.*, c.wa_id, c.name AS contact_name, c.channel,
             COALESCE(b.is_paused, false) AS bot_paused,
             (SELECT content FROM messages m WHERE m.opportunity_id = o.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
             (SELECT created_at FROM messages m WHERE m.opportunity_id = o.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_at
@@ -99,7 +100,7 @@ apiRouter.get('/opportunities/:id/messages', async (req: Request, res: Response)
   const id = idParam(req, res);
   if (id === null) return;
   const { rows: opp } = await pool.query(
-    `SELECT o.*, c.wa_id, c.name AS contact_name, COALESCE(b.is_paused,false) AS bot_paused, b.paused_reason
+    `SELECT o.*, c.wa_id, c.name AS contact_name, c.channel, COALESCE(b.is_paused,false) AS bot_paused, b.paused_reason
      FROM opportunities o
      JOIN contacts c ON c.id = o.contact_id
      LEFT JOIN bot_status b ON b.contact_id = c.id
@@ -131,7 +132,7 @@ apiRouter.post('/opportunities/:id/messages', async (req: Request, res: Response
     return;
   }
   const { rows } = await pool.query(
-    `SELECT o.id, o.contact_id, c.wa_id FROM opportunities o JOIN contacts c ON c.id = o.contact_id WHERE o.id = $1`,
+    `SELECT o.id, o.contact_id, c.wa_id, c.channel FROM opportunities o JOIN contacts c ON c.id = o.contact_id WHERE o.id = $1`,
     [id]
   );
   if (rows.length === 0) {
@@ -140,8 +141,15 @@ apiRouter.post('/opportunities/:id/messages', async (req: Request, res: Response
   }
   const opp = rows[0];
   try {
-    const waId = await sendText(opp.wa_id, text.trim());
-    await logEvent('whatsapp_out', 'ok', `Mensaje manual enviado a ${opp.wa_id}`);
+    let waId: string | null = null;
+    if (opp.channel === 'web') {
+      // Canal web: no hay envio saliente; el widget recibe el mensaje al hacer
+      // polling de la conversacion. Solo se persiste y se emite al CRM.
+      await logEvent('web_api', 'ok', `Mensaje manual del asesor para visitante web (oportunidad ${id})`);
+    } else {
+      waId = await sendText(opp.wa_id, text.trim());
+      await logEvent('whatsapp_out', 'ok', `Mensaje manual enviado a ${opp.wa_id}`);
+    }
     const ins = await pool.query(
       `INSERT INTO messages (opportunity_id, direction, sender, type, content, wa_message_id)
        VALUES ($1, 'out', 'humano', 'text', $2, $3) RETURNING *`,
@@ -155,6 +163,26 @@ apiRouter.post('/opportunities/:id/messages', async (req: Request, res: Response
     await logEvent('whatsapp_out', 'error', (e as Error).message);
     res.status(502).json({ error: (e as Error).message });
   }
+});
+
+// ---- Conversaciones (una fila por contacto, con su hilo mas reciente) ----
+apiRouter.get('/conversations', async (_req: Request, res: Response) => {
+  const { rows } = await pool.query(
+    `SELECT c.id AS contact_id, c.name, c.wa_id, c.channel,
+            COALESCE(b.is_paused, false) AS bot_paused, b.paused_reason,
+            o.id AS opportunity_id, o.stage,
+            lm.content AS last_message, lm.sender AS last_sender, lm.created_at AS last_message_at
+     FROM contacts c
+     LEFT JOIN bot_status b ON b.contact_id = c.id
+     LEFT JOIN LATERAL (
+       SELECT id, stage FROM opportunities WHERE contact_id = c.id ORDER BY created_at DESC LIMIT 1
+     ) o ON true
+     LEFT JOIN LATERAL (
+       SELECT content, sender, created_at FROM messages WHERE opportunity_id = o.id ORDER BY created_at DESC LIMIT 1
+     ) lm ON true
+     ORDER BY COALESCE(lm.created_at, c.created_at) DESC`
+  );
+  res.json(rows);
 });
 
 // ---- Contactos ----
@@ -683,6 +711,36 @@ apiRouter.delete('/stock/combos/:id', async (req: Request, res: Response) => {
   await pool.query('DELETE FROM combos WHERE id = $1', [id]);
   emit('stock:update', {});
   await logEvent('stock', 'ok', `Combo #${id} eliminado`);
+  res.json({ ok: true });
+});
+
+// ---- Tokens de la API publica (solo admin) ----
+apiRouter.get('/tokens', async (_req: Request, res: Response) => {
+  res.json(await listTokens());
+});
+
+apiRouter.post('/tokens', async (req: Request, res: Response) => {
+  const { name, permissions } = req.body as { name?: string; permissions?: unknown };
+  if (!name || typeof name !== 'string' || !name.trim() || name.length > 80) {
+    res.status(400).json({ error: 'name requerido (1 a 80 caracteres)' });
+    return;
+  }
+  const perms = sanitizePermissions(permissions);
+  const { token, row } = await createToken(name.trim(), perms);
+  await logEvent('web_api', 'ok', `Token de API creado: "${row.name}" (${row.token_prefix}…)`);
+  // El token en claro se devuelve UNA sola vez; en adelante solo existe su hash.
+  res.status(201).json({ token, row });
+});
+
+apiRouter.delete('/tokens/:id', async (req: Request, res: Response) => {
+  const id = idParam(req, res);
+  if (id === null) return;
+  const ok = await deleteToken(id);
+  if (!ok) {
+    res.status(404).json({ error: 'Token no encontrado' });
+    return;
+  }
+  await logEvent('web_api', 'ok', `Token de API #${id} eliminado (deja de funcionar de inmediato)`);
   res.json({ ok: true });
 });
 

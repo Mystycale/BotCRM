@@ -46,9 +46,9 @@ export default function Layout() {
     visibleModules.find((m) => moduleForPath(location.pathname) === m.id)?.label ||
     (location.pathname.startsWith('/settings') ? 'Ajustes' : 'BotCRM');
 
-  // Chat y ficha de cliente ya traen su propio header con botón "volver":
-  // ocultamos la barra superior generica ahi para no duplicar y ganar alto en mobile.
-  const hasOwnMobileHeader = /^\/chat\/|^\/contacts\/\d+/.test(location.pathname);
+  // Chat, ficha de cliente y Conversaciones ya traen su propio header:
+  // la barra superior generica se compacta ahi para no duplicar en mobile.
+  const hasOwnMobileHeader = /^\/chat\/|^\/contacts\/\d+|^\/conversations/.test(location.pathname);
 
   // Si la ruta actual pertenece a un modulo desactivado, redirigir al primero activo.
   const currentModule = moduleForPath(location.pathname);

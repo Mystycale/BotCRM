@@ -38,6 +38,7 @@ export const api = {
   messages: (oppId) => request(`/api/opportunities/${oppId}/messages`),
   sendMessage: (oppId, text) =>
     request(`/api/opportunities/${oppId}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  conversations: () => request('/api/conversations'),
   contacts: () => request('/api/contacts'),
   contact: (id) => request(`/api/contacts/${id}`),
   updateContact: (id, body) => request(`/api/contacts/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
@@ -58,6 +59,9 @@ export const api = {
   createCombo: (body) => request('/api/stock/combos', { method: 'POST', body: JSON.stringify(body) }),
   updateCombo: (id, body) => request(`/api/stock/combos/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteCombo: (id) => request(`/api/stock/combos/${id}`, { method: 'DELETE' }),
+  tokens: () => request('/api/tokens'),
+  createToken: (body) => request('/api/tokens', { method: 'POST', body: JSON.stringify(body) }),
+  deleteToken: (id) => request(`/api/tokens/${id}`, { method: 'DELETE' }),
   settings: () => request('/api/settings'),
   saveSettings: (values) => request('/api/settings', { method: 'PUT', body: JSON.stringify(values) }),
   events: (limit = 100) => request(`/api/events?limit=${limit}`),

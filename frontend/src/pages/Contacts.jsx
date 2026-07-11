@@ -1,7 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Ban, PauseCircle, Bot } from 'lucide-react';
+import { Ban, PauseCircle, Bot, Globe, MessageCircle } from 'lucide-react';
 import { api } from '../api';
+
+function ChannelBadge({ channel }) {
+  if (channel === 'web') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-600 bg-sky-50 px-1.5 py-0.5 rounded-full">
+        <Globe size={10} /> Web
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-green-700 bg-green-50 px-1.5 py-0.5 rounded-full">
+      <MessageCircle size={10} /> WhatsApp
+    </span>
+  );
+}
 
 function BotBadge({ c }) {
   if (c.bot_paused && c.paused_reason === 'seguridad') {
@@ -56,7 +71,9 @@ export default function Contacts() {
                 <span className="font-semibold text-sm text-wa-dark truncate">{c.name || 'Sin nombre'}</span>
                 <BotBadge c={c} />
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">{c.wa_id}</p>
+              <p className="flex items-center gap-1.5 text-xs text-slate-500 mt-0.5">
+                <ChannelBadge channel={c.channel} /> {c.wa_id}
+              </p>
               <div className="flex items-center justify-between mt-1.5 text-xs text-slate-400">
                 <span>{c.company || 'Sin empresa'}</span>
                 <span>{c.opportunities_count} oport. · {new Date(c.created_at).toLocaleDateString('es')}</span>
@@ -87,7 +104,11 @@ export default function Contacts() {
                         {c.name || 'Sin nombre'}
                       </Link>
                     </td>
-                    <td className="px-4 py-3">{c.wa_id}</td>
+                    <td className="px-4 py-3">
+                      <span className="flex items-center gap-1.5">
+                        <ChannelBadge channel={c.channel} /> {c.wa_id}
+                      </span>
+                    </td>
                     <td className="px-4 py-3 text-slate-500">{c.company || '—'}</td>
                     <td className="px-4 py-3">{c.opportunities_count}</td>
                     <td className="px-4 py-3">

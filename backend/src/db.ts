@@ -14,6 +14,20 @@ CREATE TABLE IF NOT EXISTS contacts (
   company TEXT DEFAULT '',
   notes TEXT DEFAULT '',
   custom_fields JSONB NOT NULL DEFAULT '{}',
+  channel TEXT NOT NULL DEFAULT 'whatsapp' CHECK (channel IN ('whatsapp','web')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT UNIQUE NOT NULL,
+  token_prefix TEXT NOT NULL,
+  permissions JSONB NOT NULL DEFAULT '{}',
+  request_count BIGINT NOT NULL DEFAULT 0,
+  message_count BIGINT NOT NULL DEFAULT 0,
+  last_used_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -151,6 +165,8 @@ export async function migrate(): Promise<void> {
   await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS company TEXT DEFAULT ''`);
   await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT ''`);
   await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS custom_fields JSONB NOT NULL DEFAULT '{}'`);
+  await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'whatsapp'`);
+  await pool.query(`ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS message_count BIGINT NOT NULL DEFAULT 0`);
 }
 
 export async function seedAdmin(): Promise<void> {

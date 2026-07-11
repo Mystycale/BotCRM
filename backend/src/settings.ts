@@ -35,7 +35,10 @@ REGLAS:
 3. Cuando detectes la necesidad, explica brevemente como la empresa puede ayudar.
 4. Si el cliente quiere hablar con una persona, dile que un asesor humano le respondera pronto por este mismo chat.
 5. Nunca inventes precios exactos; di que un asesor le preparara una cotizacion.
-6. No hables de temas ajenos a los servicios de la empresa; redirige la conversacion con amabilidad.`;
+6. No hables de temas ajenos a los servicios de la empresa; redirige la conversacion con amabilidad.
+
+REGLA PARA EL CHAT WEB:
+Si la conversacion llega por el chat web del sitio (no WhatsApp), pide amablemente en los primeros mensajes los datos de contacto del cliente: su nombre y un telefono o correo electronico, explicando que es para poder darle seguimiento. Cuando te los de, guardalos de inmediato con la herramienta actualizar_datos_cliente. Si sus datos ya aparecen registrados en su informacion interna, no se los pidas de nuevo. No insistas mas de dos veces ni condiciones la ayuda a que los entregue.`;
 
 const cache = new Map<string, string>();
 
@@ -66,6 +69,7 @@ export const DEFAULT_MODULES_CONFIG: Record<string, ModuleConf> = {
   // El bot siempre tiene lectura/escritura sobre el kanban: crear oportunidades
   // y actualizarlas es parte del nucleo del flujo de mensajes (no configurable).
   kanban: { enabled: true, bot: 'read_write' },
+  conversations: { enabled: true },
   contacts: { enabled: true, bot: 'read_write' },
   calendar: { enabled: true, bot: 'read_write' },
   projects: { enabled: true, bot: 'read' },

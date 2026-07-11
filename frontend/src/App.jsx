@@ -5,6 +5,7 @@ import Layout from './components/Layout';
 import Login from './pages/Login';
 import Kanban from './pages/Kanban';
 import Chat from './pages/Chat';
+import Conversations from './pages/Conversations';
 import Contacts from './pages/Contacts';
 import Calendar from './pages/Calendar';
 import Projects from './pages/Projects';
@@ -31,6 +32,7 @@ export default function App() {
       >
         <Route index element={<Kanban />} />
         <Route path="chat/:opportunityId" element={<Chat />} />
+        <Route path="conversations" element={<Conversations />} />
         <Route path="contacts" element={<Contacts />} />
         <Route path="calendar" element={<Calendar />} />
         <Route path="projects" element={<Projects />} />

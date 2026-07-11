@@ -12,7 +12,8 @@ export type ModuleName =
   | 'calendar'
   | 'projects'
   | 'guard'
-  | 'stock';
+  | 'stock'
+  | 'web_api';
 
 export async function logEvent(
   module: ModuleName,

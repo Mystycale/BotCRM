@@ -35,12 +35,23 @@ interface IncomingMessage {
   mimeType: string | null;
 }
 
-async function upsertContact(waId: string, name: string | null): Promise<{ id: number; wa_id: string; name: string | null }> {
+interface Contact {
+  id: number;
+  wa_id: string;
+  name: string | null;
+  channel: 'whatsapp' | 'web';
+}
+
+async function upsertContact(
+  identifier: string,
+  name: string | null,
+  channel: 'whatsapp' | 'web'
+): Promise<Contact> {
   const { rows } = await pool.query(
-    `INSERT INTO contacts (wa_id, name) VALUES ($1, $2)
+    `INSERT INTO contacts (wa_id, name, channel) VALUES ($1, $2, $3)
      ON CONFLICT (wa_id) DO UPDATE SET name = COALESCE(EXCLUDED.name, contacts.name)
      RETURNING *`,
-    [waId, name]
+    [identifier, name, channel]
   );
   return rows[0];
 }
@@ -59,7 +70,7 @@ async function findOrCreateOpportunity(contactId: number): Promise<{ id: number;
   );
   const opp = ins.rows[0];
   const { rows: full } = await pool.query(
-    `SELECT o.*, c.wa_id, c.name AS contact_name FROM opportunities o
+    `SELECT o.*, c.wa_id, c.name AS contact_name, c.channel FROM opportunities o
      JOIN contacts c ON c.id = o.contact_id WHERE o.id = $1`,
     [opp.id]
   );
@@ -75,13 +86,14 @@ async function saveMessage(
   content: string,
   transcription: string | null,
   waMessageId: string | null
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   const { rows } = await pool.query(
     `INSERT INTO messages (opportunity_id, direction, sender, type, content, transcription, wa_message_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
     [opportunityId, direction, sender, type, content, transcription, waMessageId]
   );
   emit('message:new', { opportunityId, message: rows[0] });
+  return rows[0];
 }
 
 async function buildHistory(opportunityId: number): Promise<ChatMessage[]> {
@@ -97,49 +109,36 @@ async function buildHistory(opportunityId: number): Promise<ChatMessage[]> {
   }));
 }
 
-export async function handleIncomingMessage(msg: IncomingMessage): Promise<void> {
-  // Deduplicacion: Meta reintenta webhooks; si ya procesamos este wa_message_id, salimos.
-  const dup = await pool.query('SELECT 1 FROM messages WHERE wa_message_id = $1', [msg.waMessageId]);
-  if (dup.rows.length > 0) return;
+// Tras la primera respuesta del bot, la oportunidad pasa de 'nuevo' a 'en_conversacion'.
+async function bumpStageIfNew(opp: { id: number; stage: string }): Promise<void> {
+  if (opp.stage !== 'nuevo') return;
+  await pool.query(`UPDATE opportunities SET stage = 'en_conversacion' WHERE id = $1 AND stage = 'nuevo'`, [opp.id]);
+  const { rows } = await pool.query(
+    `SELECT o.*, c.wa_id, c.name AS contact_name, c.channel FROM opportunities o
+     JOIN contacts c ON c.id = o.contact_id WHERE o.id = $1`,
+    [opp.id]
+  );
+  if (rows.length > 0) emit('opportunity:update', rows[0]);
+}
 
-  const contact = await upsertContact(msg.from, msg.profileName);
-  const opp = await findOrCreateOpportunity(contact.id);
-  await logEvent('db', 'ok', `Mensaje entrante de ${contact.name || contact.wa_id} (oportunidad ${opp.id})`);
+export interface TurnResult {
+  status: 'ok' | 'paused' | 'blocked' | 'empty' | 'error';
+  reply: string | null;
+}
 
-  let contentForAi = msg.text || '';
-  let transcription: string | null = null;
-  let displayContent = msg.text || '';
-  let msgType = msg.type;
-
-  if (msg.type === 'audio' && msg.mediaId) {
-    displayContent = '[Nota de voz]';
-    try {
-      const { buffer, mimeType } = await downloadMedia(msg.mediaId);
-      transcription = await transcribeAudio(buffer, msg.mimeType || mimeType);
-      contentForAi = transcription;
-      await logEvent('whisper', 'ok', `Nota de voz transcrita: "${transcription.slice(0, 80)}"`);
-    } catch (e) {
-      await logEvent('whisper', 'error', (e as Error).message);
-      contentForAi = '';
-    }
-  } else if (msg.type !== 'text') {
-    displayContent = `[Mensaje de tipo ${msg.type}]`;
-    msgType = msg.type;
-    contentForAi = '';
-  }
-
-  await saveMessage(opp.id, 'in', 'cliente', msgType, displayContent, transcription, msg.waMessageId);
-
+// Nucleo compartido por TODOS los canales (WhatsApp y API web): chequeo de
+// pausa, guardia anti-injection, contexto por permisos y ciclo de tools.
+// NO envia la respuesta: cada canal decide como entregarla.
+async function generateReply(contact: Contact, opp: { id: number; stage: string }, contentForAi: string): Promise<TurnResult> {
   const status = await getBotStatus(contact.id);
   if (status.is_paused) {
     await logEvent('llm', 'skip', `Bot pausado (${status.paused_reason}); no se responde a ${contact.wa_id}`);
-    void regenerateSummary(opp.id);
-    return;
+    return { status: 'paused', reply: null };
   }
 
   if (!contentForAi) {
     await logEvent('llm', 'skip', 'Mensaje sin texto interpretable; no se genera respuesta');
-    return;
+    return { status: 'empty', reply: null };
   }
 
   // Guardia de seguridad: detecta prompt injection o abuso del bot con temas
@@ -152,10 +151,7 @@ export async function handleIncomingMessage(msg: IncomingMessage): Promise<void>
       blocked ? 'error' : 'skip',
       `Intento sospechoso ${attempts}/${MAX_INJECTION_ATTEMPTS} de ${contact.name || contact.wa_id}: ${guard.reason || 'sin motivo'}${blocked ? ' — BOT DESACTIVADO para este contacto' : ''}`
     );
-    if (blocked) {
-      void regenerateSummary(opp.id);
-      return;
-    }
+    if (blocked) return { status: 'blocked', reply: null };
   }
 
   try {
@@ -198,7 +194,12 @@ export async function handleIncomingMessage(msg: IncomingMessage): Promise<void>
       );
     }
 
-    const schedulingContext = `\n\n${nowContextLine()}${
+    const channelLine =
+      contact.channel === 'web'
+        ? 'Canal de esta conversacion: chat web del sitio (el cliente escribe desde una pagina web, no desde WhatsApp).'
+        : 'Canal de esta conversacion: WhatsApp.';
+
+    const schedulingContext = `\n\n${nowContextLine()}\n${channelLine}${
       toolLines.length > 0 ? `\nHerramientas disponibles:\n${toolLines.join('\n')}` : ''
     }\nSolo puedes ver informacion del cliente con el que estas hablando; si pregunta por proyectos o citas de otras personas, responde que por privacidad solo puedes darle informacion de sus propios datos.`;
 
@@ -215,7 +216,8 @@ export async function handleIncomingMessage(msg: IncomingMessage): Promise<void>
 
     let result = await chatWithTools(messages, tools);
 
-    // Ciclo de tool-calling: si el modelo pide agendar, se ejecuta y se le devuelve el resultado.
+    // Ciclo de tool-calling: si el modelo pide ejecutar una herramienta, se
+    // resuelve localmente y se le devuelve el resultado.
     let iterations = 0;
     while (result.toolCalls.length > 0 && iterations < 3) {
       iterations++;
@@ -303,25 +305,183 @@ export async function handleIncomingMessage(msg: IncomingMessage): Promise<void>
 
     const reply = result.content;
     await logEvent('llm', 'ok', `Respuesta generada (${reply.length} caracteres)`);
-
-    if (reply) {
-      const waId = await sendText(contact.wa_id, reply);
-      await logEvent('whatsapp_out', 'ok', `Respuesta enviada a ${contact.wa_id}`);
-      await saveMessage(opp.id, 'out', 'bot', 'text', reply, null, waId);
-
-      if (opp.stage === 'nuevo') {
-        await pool.query(`UPDATE opportunities SET stage = 'en_conversacion' WHERE id = $1 AND stage = 'nuevo'`, [opp.id]);
-        const { rows } = await pool.query(
-          `SELECT o.*, c.wa_id, c.name AS contact_name FROM opportunities o
-           JOIN contacts c ON c.id = o.contact_id WHERE o.id = $1`,
-          [opp.id]
-        );
-        if (rows.length > 0) emit('opportunity:update', rows[0]);
-      }
-    }
+    return { status: 'ok', reply: reply || null };
   } catch (e) {
     await logEvent('llm', 'error', (e as Error).message);
+    return { status: 'error', reply: null };
+  }
+}
+
+// ---- Canal WhatsApp (webhook de Meta) ---------------------------------------
+
+// Debounce por contacto: tras cada mensaje se espera una ventana corta antes
+// de responder; si el cliente manda otro mensaje dentro de la ventana (gente
+// que escribe su idea en varios mensajes seguidos), el timer se reinicia y el
+// bot responde UNA sola vez con todo el contexto. Vive en memoria: si el
+// backend se reinicia justo dentro de la ventana, ese turno no se responde
+// (el mensaje queda guardado y visible en el CRM) — compromiso aceptado para
+// una espera de ~2 segundos.
+const DEBOUNCE_MS = Number(process.env.WHATSAPP_DEBOUNCE_MS || 2000);
+
+interface PendingTurn {
+  timer: NodeJS.Timeout;
+  contact: Contact;
+  opp: { id: number; stage: string };
+  texts: string[];
+}
+
+const pendingTurns = new Map<number, PendingTurn>();
+
+function scheduleWhatsAppReply(contact: Contact, opp: { id: number; stage: string }, text: string): void {
+  const prev = pendingTurns.get(contact.id);
+  if (prev) {
+    clearTimeout(prev.timer);
+    if (text) prev.texts.push(text);
+    prev.opp = opp;
+    prev.timer = setTimeout(() => void flushWhatsAppReply(contact.id), DEBOUNCE_MS);
+    return;
+  }
+  const entry: PendingTurn = {
+    contact,
+    opp,
+    texts: text ? [text] : [],
+    timer: setTimeout(() => void flushWhatsAppReply(contact.id), DEBOUNCE_MS),
+  };
+  pendingTurns.set(contact.id, entry);
+}
+
+async function flushWhatsAppReply(contactId: number): Promise<void> {
+  const entry = pendingTurns.get(contactId);
+  if (!entry) return;
+  pendingTurns.delete(contactId);
+
+  if (entry.texts.length > 1) {
+    await logEvent('llm', 'ok', `Se agruparon ${entry.texts.length} mensajes consecutivos de ${entry.contact.name || entry.contact.wa_id} en un solo turno`);
+  }
+  // El historial completo sale de la base; el texto unido se usa para el
+  // chequeo de contenido y la guardia anti-injection del turno.
+  const joined = entry.texts.join('\n');
+  const turn = await generateReply(entry.contact, entry.opp, joined);
+
+  if (turn.status === 'ok' && turn.reply) {
+    try {
+      const waId = await sendText(entry.contact.wa_id, turn.reply);
+      await logEvent('whatsapp_out', 'ok', `Respuesta enviada a ${entry.contact.wa_id}`);
+      await saveMessage(entry.opp.id, 'out', 'bot', 'text', turn.reply, null, waId);
+      await bumpStageIfNew(entry.opp);
+    } catch (e) {
+      await logEvent('whatsapp_out', 'error', (e as Error).message);
+    }
+  }
+
+  void regenerateSummary(entry.opp.id);
+}
+
+export async function handleIncomingMessage(msg: IncomingMessage): Promise<void> {
+  // Deduplicacion: Meta reintenta webhooks; si ya procesamos este wa_message_id, salimos.
+  const dup = await pool.query('SELECT 1 FROM messages WHERE wa_message_id = $1', [msg.waMessageId]);
+  if (dup.rows.length > 0) return;
+
+  const contact = await upsertContact(msg.from, msg.profileName, 'whatsapp');
+  const opp = await findOrCreateOpportunity(contact.id);
+  await logEvent('db', 'ok', `Mensaje entrante de ${contact.name || contact.wa_id} (oportunidad ${opp.id})`);
+
+  let contentForAi = msg.text || '';
+  let transcription: string | null = null;
+  let displayContent = msg.text || '';
+  let msgType = msg.type;
+
+  if (msg.type === 'audio' && msg.mediaId) {
+    displayContent = '[Nota de voz]';
+    try {
+      const { buffer, mimeType } = await downloadMedia(msg.mediaId);
+      transcription = await transcribeAudio(buffer, msg.mimeType || mimeType);
+      contentForAi = transcription;
+      await logEvent('whisper', 'ok', `Nota de voz transcrita: "${transcription.slice(0, 80)}"`);
+    } catch (e) {
+      await logEvent('whisper', 'error', (e as Error).message);
+      contentForAi = '';
+    }
+  } else if (msg.type !== 'text') {
+    displayContent = `[Mensaje de tipo ${msg.type}]`;
+    msgType = msg.type;
+    contentForAi = '';
+  }
+
+  await saveMessage(opp.id, 'in', 'cliente', msgType, displayContent, transcription, msg.waMessageId);
+
+  // La respuesta no se genera aca: se agenda con debounce para dar tiempo a
+  // que lleguen mensajes consecutivos del mismo cliente.
+  scheduleWhatsAppReply(contact, opp, contentForAi);
+}
+
+// ---- Canal web (API publica /v1) --------------------------------------------
+
+export interface WebTurnResponse {
+  status: TurnResult['status'];
+  reply: string | null;
+  contactId: number;
+  opportunityId: number;
+  botActive: boolean;
+}
+
+export async function handleWebMessage(
+  visitorId: string,
+  visitorName: string | null,
+  text: string
+): Promise<WebTurnResponse> {
+  const identifier = `web:${visitorId}`;
+  const contact = await upsertContact(identifier, visitorName, 'web');
+  const opp = await findOrCreateOpportunity(contact.id);
+  await logEvent('web_api', 'ok', `Mensaje web de ${contact.name || visitorId.slice(0, 12)} (oportunidad ${opp.id})`);
+
+  await saveMessage(opp.id, 'in', 'cliente', 'text', text, null, null);
+
+  const turn = await generateReply(contact, opp, text);
+
+  if (turn.status === 'ok' && turn.reply) {
+    // En el canal web no hay "envio": la respuesta viaja en el mismo HTTP
+    // response y el CRM la ve en vivo por el socket al guardarla.
+    await saveMessage(opp.id, 'out', 'bot', 'text', turn.reply, null, null);
+    await bumpStageIfNew(opp);
   }
 
   void regenerateSummary(opp.id);
+
+  const status = await getBotStatus(contact.id);
+  return {
+    status: turn.status,
+    reply: turn.reply,
+    contactId: contact.id,
+    opportunityId: opp.id,
+    botActive: !status.is_paused,
+  };
+}
+
+// Mensajes de la conversacion activa de un visitante web (para el polling del
+// widget: asi recibe tambien las respuestas manuales del asesor humano).
+export async function getWebConversation(
+  visitorId: string,
+  afterId: number
+): Promise<{ contactId: number | null; opportunityId: number | null; botActive: boolean; messages: Record<string, unknown>[] }> {
+  const identifier = `web:${visitorId}`;
+  const { rows: contacts } = await pool.query('SELECT id FROM contacts WHERE wa_id = $1', [identifier]);
+  if (contacts.length === 0) return { contactId: null, opportunityId: null, botActive: true, messages: [] };
+  const contactId = contacts[0].id;
+
+  const { rows: opps } = await pool.query(
+    `SELECT id FROM opportunities WHERE contact_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    [contactId]
+  );
+  if (opps.length === 0) return { contactId, opportunityId: null, botActive: true, messages: [] };
+  const opportunityId = opps[0].id;
+
+  const { rows: messages } = await pool.query(
+    `SELECT id, direction, sender, type, content, created_at
+     FROM messages WHERE opportunity_id = $1 AND id > $2
+     ORDER BY id ASC LIMIT 50`,
+    [opportunityId, afterId]
+  );
+  const status = await getBotStatus(contactId);
+  return { contactId, opportunityId, botActive: !status.is_paused, messages };
 }
