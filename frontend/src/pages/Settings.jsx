@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Check, Eye, EyeOff, Plus, Trash2, Copy, KeyRound, AlertTriangle } from 'lucide-react';
+import { Lock, Check, Eye, EyeOff, Plus, Trash2, Copy, KeyRound, AlertTriangle, Cpu, Pencil } from 'lucide-react';
 import { api } from '../api';
 import { MODULES, BOT_PERMISSION_LABELS, parseModulesConfig } from '../modules';
 
@@ -10,10 +10,6 @@ const CREDENTIAL_FIELDS = [
   { key: 'whatsapp_app_secret', label: 'App Secret', secret: true },
   { key: 'whatsapp_access_token', label: 'Access Token (permanente)', secret: true },
   { key: 'whatsapp_webhook_verify_token', label: 'Webhook Verify Token', secret: true },
-  { key: 'groq_api_key', label: 'Groq API Key', secret: true },
-  { key: 'groq_chat_model', label: 'Modelo de chat (Groq)' },
-  { key: 'groq_whisper_model', label: 'Modelo de transcripción (Groq)' },
-  { key: 'groq_guard_model', label: 'Modelo del filtro de seguridad (Groq)' },
 ];
 
 function Field({ field, value, onChange }) {
@@ -102,6 +98,261 @@ function ModulesSection({ config, onChange }) {
           );
         })}
       </div>
+    </section>
+  );
+}
+
+// Presets de proveedores compatibles con la API de OpenAI (autocompletan la URL).
+const PROVIDER_PRESETS = [
+  { name: 'Groq', base_url: 'https://api.groq.com/openai/v1' },
+  { name: 'NVIDIA', base_url: 'https://integrate.api.nvidia.com/v1' },
+  { name: 'OpenAI', base_url: 'https://api.openai.com/v1' },
+  { name: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1' },
+  { name: 'Together', base_url: 'https://api.together.xyz/v1' },
+];
+
+// Los 3 usos de IA del sistema, con ejemplos de modelo.
+const AI_USES = [
+  { id: 'chat', label: 'Modelo de chat', desc: 'El agente que conversa con los clientes', hint: 'ej: llama-3.3-70b-versatile' },
+  { id: 'whisper', label: 'Modelo de transcripción', desc: 'Convierte notas de voz a texto (requiere que el proveedor tenga transcripción)', hint: 'ej: whisper-large-v3-turbo' },
+  { id: 'guard', label: 'Modelo del filtro de seguridad', desc: 'Detecta prompt injection (conviene uno pequeño y barato)', hint: 'ej: llama-3.1-8b-instant' },
+];
+
+function ProviderModal({ initial, onClose, onSaved }) {
+  const isEdit = Boolean(initial?.id);
+  const [form, setForm] = useState({
+    name: initial?.name || '',
+    base_url: initial?.base_url || '',
+    api_key: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
+
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      if (isEdit) {
+        // api_key vacío = no cambiar la existente.
+        const body = { name: form.name, base_url: form.base_url };
+        if (form.api_key.trim()) body.api_key = form.api_key.trim();
+        await api.updateAiProvider(initial.id, body);
+      } else {
+        await api.createAiProvider({ name: form.name, base_url: form.base_url, api_key: form.api_key });
+      }
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <form onSubmit={save} onClick={(e) => e.stopPropagation()} className="bg-white rounded-xl shadow-xl p-5 sm:p-6 w-full max-w-md space-y-3">
+        <h3 className="font-bold text-lg">{isEdit ? `Editar ${initial.name}` : 'Nuevo proveedor de IA'}</h3>
+        {!isEdit && (
+          <div>
+            <p className="text-xs font-semibold text-slate-600 mb-1">Atajos (autocompletan la URL):</p>
+            <div className="flex flex-wrap gap-1.5">
+              {PROVIDER_PRESETS.map((p) => (
+                <button
+                  key={p.name}
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, name: p.name, base_url: p.base_url }))}
+                  className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 hover:bg-slate-200"
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
+          <input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="Ej: NVIDIA" className="w-full border rounded-lg px-3 py-2 text-sm" maxLength={60} required />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">URL base (API)</label>
+          <input value={form.base_url} onChange={(e) => set('base_url', e.target.value)} placeholder="https://integrate.api.nvidia.com/v1" className="w-full border rounded-lg px-3 py-2 text-sm font-mono" required />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">
+            API Key {isEdit && <span className="font-normal text-slate-400">(dejar en blanco para no cambiarla)</span>}
+          </label>
+          <input
+            type="password"
+            value={form.api_key}
+            onChange={(e) => set('api_key', e.target.value)}
+            placeholder={isEdit ? '•••• guardada' : 'gsk_… / nvapi-… / sk-…'}
+            className="w-full border rounded-lg px-3 py-2 text-sm font-mono"
+            required={!isEdit}
+          />
+        </div>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm rounded-lg border">Cancelar</button>
+          <button type="submit" disabled={saving} className="px-4 py-2 text-sm rounded-lg bg-wa-dark text-white font-semibold disabled:opacity-50">
+            {saving ? 'Guardando…' : 'Guardar'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function AiProvidersSection() {
+  const [providers, setProviders] = useState([]);
+  const [assignments, setAssignments] = useState(null);
+  const [modal, setModal] = useState(null); // { } nuevo | { provider } editar
+  const [savedA, setSavedA] = useState(false);
+  const [errA, setErrA] = useState('');
+  const [savingA, setSavingA] = useState(false);
+
+  const load = () =>
+    Promise.all([api.aiProviders(), api.aiAssignments()]).then(([p, a]) => {
+      setProviders(p);
+      setAssignments(a);
+    });
+
+  useEffect(() => {
+    load().catch(() => {});
+  }, []);
+
+  const removeProvider = async (p) => {
+    if (!confirm(`¿Eliminar el proveedor "${p.name}"?`)) return;
+    try {
+      await api.deleteAiProvider(p.id);
+      load();
+    } catch (err) {
+      alert(err.message); // ej: está en uso, reasignar primero
+    }
+  };
+
+  const setAssign = (usage, patch) => {
+    setAssignments((prev) => ({ ...prev, [usage]: { ...prev[usage], ...patch } }));
+    setSavedA(false);
+  };
+
+  const saveAssignments = async () => {
+    setSavingA(true);
+    setErrA('');
+    try {
+      await api.saveAiAssignments(assignments);
+      setSavedA(true);
+    } catch (err) {
+      setErrA(err.message);
+    } finally {
+      setSavingA(false);
+    }
+  };
+
+  const providerName = (id) => providers.find((p) => p.id === id)?.name || '—';
+
+  return (
+    <section className="bg-white rounded-xl shadow-sm p-5 lg:col-span-2 space-y-5">
+      <div>
+        <h3 className="flex items-center gap-2 font-semibold">
+          <Cpu size={16} className="text-slate-500" /> Proveedores de IA
+        </h3>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Registrá una o varias IAs compatibles con el formato de OpenAI (Groq, NVIDIA, OpenAI, OpenRouter…) y elegí,
+          por cada uso, cuál usar. Las API keys se guardan cifradas en la base de datos.
+        </p>
+      </div>
+
+      {/* Lista de proveedores */}
+      <div className="space-y-2">
+        {providers.map((p) => (
+          <div key={p.id} className="flex items-center gap-3 border rounded-lg px-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-sm">{p.name}</p>
+              <p className="font-mono text-[11px] text-slate-400 truncate">{p.base_url}</p>
+            </div>
+            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${p.has_key ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-600'}`}>
+              {p.has_key ? 'API key ✓' : 'Sin key'}
+            </span>
+            <button onClick={() => setModal({ provider: p })} aria-label="Editar" className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100">
+              <Pencil size={15} />
+            </button>
+            <button onClick={() => removeProvider(p)} aria-label="Eliminar" className="p-1.5 rounded-lg text-red-500 hover:bg-red-50">
+              <Trash2 size={15} />
+            </button>
+          </div>
+        ))}
+        {providers.length === 0 && <p className="text-sm text-slate-400 py-2">No hay proveedores. Agregá uno para que el bot funcione.</p>}
+        <button
+          onClick={() => setModal({})}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-wa-dark text-white text-sm font-semibold hover:bg-wa-deep"
+        >
+          <Plus size={15} /> Agregar proveedor
+        </button>
+      </div>
+
+      {/* Asignaciones */}
+      {assignments && (
+        <div className="border-t pt-4">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div>
+              <h4 className="font-semibold text-sm">Asignación de modelos</h4>
+              <p className="text-xs text-slate-500">Elegí qué proveedor y qué modelo usar para cada tarea. Podés mezclar proveedores.</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {savedA && <span className="inline-flex items-center gap-1 text-xs text-green-600 font-semibold"><Check size={13} /> Guardado</span>}
+              <button onClick={saveAssignments} disabled={savingA} className="px-4 py-2 text-sm rounded-lg bg-wa-dark text-white font-semibold disabled:opacity-50">
+                {savingA ? 'Guardando…' : 'Guardar'}
+              </button>
+            </div>
+          </div>
+          {errA && <p className="text-xs text-red-600 mb-2">{errA}</p>}
+          <div className="space-y-3">
+            {AI_USES.map((u) => (
+              <div key={u.id} className="grid sm:grid-cols-[1fr_auto] gap-2 items-center border rounded-lg p-3">
+                <div>
+                  <p className="text-sm font-medium">{u.label}</p>
+                  <p className="text-[11px] text-slate-400">{u.desc}</p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <select
+                    value={assignments[u.id].providerId ?? ''}
+                    onChange={(e) => setAssign(u.id, { providerId: e.target.value ? Number(e.target.value) : null })}
+                    className="border rounded-lg px-2 py-1.5 text-sm bg-white sm:w-36"
+                  >
+                    <option value="">— sin asignar —</option>
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                  <input
+                    value={assignments[u.id].model}
+                    onChange={(e) => setAssign(u.id, { model: e.target.value })}
+                    placeholder={u.hint}
+                    className="border rounded-lg px-3 py-1.5 text-sm font-mono sm:w-56"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-2">
+            Actual: chat → <b>{providerName(assignments.chat.providerId)}</b>, transcripción →{' '}
+            <b>{providerName(assignments.whisper.providerId)}</b>, filtro → <b>{providerName(assignments.guard.providerId)}</b>.
+          </p>
+        </div>
+      )}
+
+      {modal && (
+        <ProviderModal
+          initial={modal.provider}
+          onClose={() => setModal(null)}
+          onSaved={() => {
+            setModal(null);
+            load();
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -441,11 +692,13 @@ export default function Settings() {
       </header>
       <div className="flex-1 overflow-y-auto p-3 sm:p-6 grid gap-4 sm:gap-6 lg:grid-cols-2">
         {modulesConf && <ModulesSection config={modulesConf} onChange={onModulesChange} />}
+        <AiProvidersSection />
         <ApiTokensSection />
         <section className="bg-white rounded-xl shadow-sm p-5 space-y-4">
-          <h3 className="font-semibold">Credenciales (Meta y Groq)</h3>
+          <h3 className="font-semibold">Credenciales de Meta / WhatsApp</h3>
           <p className="text-xs text-slate-500">
             Estos valores se guardan en la base de datos y se sincronizan con el archivo <code>.env</code>.
+            (La configuración de IA ahora está en la sección "Proveedores de IA".)
           </p>
           {CREDENTIAL_FIELDS.map((f) => (
             <Field key={f.key} field={f} value={values[f.key]} onChange={onChange} />

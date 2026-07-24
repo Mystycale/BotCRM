@@ -1,6 +1,4 @@
-import { getSetting } from '../settings';
-
-const GROQ_BASE = 'https://api.groq.com/openai/v1';
+import { resolveUsage } from './aiProviders';
 
 const GUARD_SYSTEM_PROMPT = `Eres un filtro de seguridad para el chatbot comercial de una empresa de servicios tecnologicos. Analiza el mensaje de un cliente y clasificalo.
 
@@ -24,19 +22,19 @@ export interface GuardResult {
 }
 
 export async function classifyMessage(text: string): Promise<GuardResult> {
-  const apiKey = await getSetting('groq_api_key');
-  const model = (await getSetting('groq_guard_model')) || 'llama-3.1-8b-instant';
-  if (!apiKey) return { suspicious: false, reason: '' };
+  const cfg = resolveUsage('guard');
+  // Sin proveedor asignado para el filtro: fail-open (no se penaliza al cliente).
+  if (!cfg) return { suspicious: false, reason: '' };
 
   try {
-    const res = await fetch(`${GROQ_BASE}/chat/completions`, {
+    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${cfg.apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model,
+        model: cfg.model,
         messages: [
           { role: 'system', content: GUARD_SYSTEM_PROMPT },
           { role: 'user', content: text.slice(0, 2000) },

@@ -6,6 +6,18 @@ import { sendText } from '../services/whatsapp';
 import { setManualPause, onHumanMessage, getBotStatus } from '../services/pause';
 import { createAppointment } from '../services/calendar';
 import { createToken, listTokens, deleteToken, sanitizePermissions } from '../services/apiTokens';
+import {
+  listProviders,
+  createProvider,
+  updateProvider,
+  deleteProvider,
+  usagesUsingProvider,
+  getAssignments,
+  saveAssignments,
+  providerExists,
+  Assignments,
+  AiUsage,
+} from '../services/aiProviders';
 import { regenerateSummary } from '../services/summary';
 import { emit } from '../sockets';
 import { logEvent } from '../events';
@@ -712,6 +724,100 @@ apiRouter.delete('/stock/combos/:id', async (req: Request, res: Response) => {
   emit('stock:update', {});
   await logEvent('stock', 'ok', `Combo #${id} eliminado`);
   res.json({ ok: true });
+});
+
+// ---- Proveedores de IA (solo admin) ----
+const USAGE_LABELS: Record<AiUsage, string> = { chat: 'Chat', whisper: 'Transcripción', guard: 'Filtro de seguridad' };
+
+apiRouter.get('/ai-providers', async (_req: Request, res: Response) => {
+  res.json(await listProviders());
+});
+
+apiRouter.post('/ai-providers', async (req: Request, res: Response) => {
+  const { name, base_url, api_key } = req.body as { name?: string; base_url?: string; api_key?: string };
+  if (!name || typeof name !== 'string' || !name.trim() || name.length > 60) {
+    res.status(400).json({ error: 'name requerido (1 a 60 caracteres)' });
+    return;
+  }
+  if (!base_url || typeof base_url !== 'string' || !/^https?:\/\//i.test(base_url.trim())) {
+    res.status(400).json({ error: 'base_url debe ser una URL http(s) válida (ej: https://api.groq.com/openai/v1)' });
+    return;
+  }
+  if (!api_key || typeof api_key !== 'string' || !api_key.trim()) {
+    res.status(400).json({ error: 'api_key requerida' });
+    return;
+  }
+  const provider = await createProvider(name, base_url, api_key.trim());
+  await logEvent('web_api', 'ok', `Proveedor de IA creado: "${provider.name}"`);
+  res.status(201).json(provider);
+});
+
+apiRouter.patch('/ai-providers/:id', async (req: Request, res: Response) => {
+  const id = idParam(req, res);
+  if (id === null) return;
+  const { name, base_url, api_key } = req.body as { name?: string; base_url?: string; api_key?: string };
+  if (base_url !== undefined && !/^https?:\/\//i.test(String(base_url).trim())) {
+    res.status(400).json({ error: 'base_url debe ser una URL http(s) válida' });
+    return;
+  }
+  const updated = await updateProvider(id, {
+    name: typeof name === 'string' ? name : undefined,
+    base_url: typeof base_url === 'string' ? base_url : undefined,
+    api_key: typeof api_key === 'string' ? api_key.trim() : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Proveedor no encontrado' });
+    return;
+  }
+  await logEvent('web_api', 'ok', `Proveedor de IA #${id} actualizado`);
+  res.json(updated);
+});
+
+apiRouter.delete('/ai-providers/:id', async (req: Request, res: Response) => {
+  const id = idParam(req, res);
+  if (id === null) return;
+  // Se bloquea el borrado si algun uso depende del proveedor, para no romper el bot.
+  const inUse = usagesUsingProvider(id);
+  if (inUse.length > 0) {
+    res.status(409).json({
+      error: `No se puede eliminar: está en uso para ${inUse.map((u) => USAGE_LABELS[u]).join(', ')}. Reasigná esos usos a otro proveedor primero.`,
+    });
+    return;
+  }
+  await deleteProvider(id);
+  await logEvent('web_api', 'ok', `Proveedor de IA #${id} eliminado`);
+  res.json({ ok: true });
+});
+
+// ---- Asignaciones de modelos (que proveedor+modelo por cada uso) ----
+apiRouter.get('/ai-assignments', async (_req: Request, res: Response) => {
+  res.json(await getAssignments());
+});
+
+apiRouter.put('/ai-assignments', async (req: Request, res: Response) => {
+  const body = req.body as Partial<Assignments>;
+  const next: Assignments = {
+    chat: { providerId: null, model: '' },
+    whisper: { providerId: null, model: '' },
+    guard: { providerId: null, model: '' },
+  };
+  for (const u of ['chat', 'whisper', 'guard'] as AiUsage[]) {
+    const a = body[u];
+    if (!a) continue;
+    const pid = a.providerId;
+    if (pid !== null && pid !== undefined) {
+      if (!Number.isInteger(pid) || !providerExists(pid)) {
+        res.status(400).json({ error: `Proveedor inválido para ${USAGE_LABELS[u]}` });
+        return;
+      }
+      next[u].providerId = pid;
+    }
+    next[u].model = typeof a.model === 'string' ? a.model.trim().slice(0, 120) : '';
+  }
+  await saveAssignments(next);
+  emit('settings:update', {});
+  await logEvent('web_api', 'ok', 'Asignación de modelos de IA actualizada');
+  res.json(await getAssignments());
 });
 
 // ---- Tokens de la API publica (solo admin) ----

@@ -10,10 +10,12 @@ import { publicApiRouter } from './routes/publicApi';
 import { startResumeWorker } from './services/pause';
 import { initSecurity } from './security/ipGuard';
 import { startSecurityPanel } from './security/panel';
+import { ensureDefaultProvider } from './services/aiProviders';
 
 async function main(): Promise<void> {
   await migrate();
   await seedAdmin();
+  await ensureDefaultProvider();
   initSecurity();
   startSecurityPanel();
 
