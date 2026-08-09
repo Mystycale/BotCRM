@@ -4,6 +4,8 @@ import { emit } from './sockets';
 export type ModuleName =
   | 'webhook'
   | 'whatsapp_out'
+  | 'telegram_in'
+  | 'telegram_out'
   | 'llm'
   | 'whisper'
   | 'db'

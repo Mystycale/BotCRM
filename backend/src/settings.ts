@@ -6,6 +6,8 @@ import { pool } from './db';
 export const EDITABLE_KEYS: Record<string, string> = {
   system_prompt: 'SYSTEM_PROMPT',
   modules_config: 'MODULES_CONFIG',
+  // Canales de mensajeria: on/off por canal. Vive solo en la DB (como modules_config).
+  channels_config: 'CHANNELS_CONFIG',
   groq_api_key: 'GROQ_API_KEY',
   groq_chat_model: 'GROQ_CHAT_MODEL',
   groq_whisper_model: 'GROQ_WHISPER_MODEL',
@@ -16,7 +18,13 @@ export const EDITABLE_KEYS: Record<string, string> = {
   whatsapp_app_secret: 'WHATSAPP_APP_SECRET',
   whatsapp_access_token: 'WHATSAPP_ACCESS_TOKEN',
   whatsapp_webhook_verify_token: 'WHATSAPP_WEBHOOK_VERIFY_TOKEN',
+  // Bot de Telegram (alternativa gratuita a la API de WhatsApp).
+  telegram_bot_token: 'TELEGRAM_BOT_TOKEN',
 };
+
+// Claves que viven solo en la DB y se guardan tal cual (texto o JSON multilinea):
+// no se escriben al .env ni se les quitan saltos de linea al guardar.
+const DB_ONLY_KEYS = new Set(['system_prompt', 'modules_config', 'channels_config']);
 
 export const DEFAULT_SYSTEM_PROMPT = `Eres el asistente comercial de Sanvar Devs, una empresa de servicios tecnologicos.
 
@@ -52,8 +60,45 @@ export async function getSetting(key: string): Promise<string> {
   }
   if (!value && key === 'system_prompt') value = DEFAULT_SYSTEM_PROMPT;
   if (!value && key === 'modules_config') value = JSON.stringify(DEFAULT_MODULES_CONFIG);
+  if (!value && key === 'channels_config') value = JSON.stringify(DEFAULT_CHANNELS_CONFIG);
   cache.set(key, value);
   return value;
+}
+
+// ---- Canales de mensajeria (WhatsApp / Web / Telegram) ----
+// Un canal apagado no recibe ni envia mensajes por su API. Sirve, por ejemplo,
+// para apagar WhatsApp (cuyos mensajes por API tienen costo) y dejar solo
+// Telegram, que es gratuito.
+export interface ChannelConf {
+  enabled: boolean;
+}
+
+export type ChannelId = 'whatsapp' | 'web' | 'telegram';
+
+export const DEFAULT_CHANNELS_CONFIG: Record<ChannelId, ChannelConf> = {
+  whatsapp: { enabled: true },
+  web: { enabled: true },
+  telegram: { enabled: true },
+};
+
+export async function getChannelsConfig(): Promise<Record<string, ChannelConf>> {
+  const raw = await getSetting('channels_config');
+  try {
+    const parsed = JSON.parse(raw) as Record<string, ChannelConf>;
+    const merged: Record<string, ChannelConf> = {};
+    for (const [id, def] of Object.entries(DEFAULT_CHANNELS_CONFIG)) {
+      merged[id] = { ...def, ...(parsed[id] || {}) };
+    }
+    return merged;
+  } catch {
+    return { ...DEFAULT_CHANNELS_CONFIG };
+  }
+}
+
+// Un canal se considera activo salvo que este explicitamente apagado.
+export async function isChannelEnabled(channel: string): Promise<boolean> {
+  const conf = await getChannelsConfig();
+  return conf[channel]?.enabled !== false;
 }
 
 // ---- Configuracion de modulos ----
@@ -111,13 +156,10 @@ export async function saveSettings(values: Record<string, string>): Promise<void
   for (const [key, rawValue] of Object.entries(values)) {
     if (!(key in EDITABLE_KEYS)) continue;
     if (typeof rawValue !== 'string') continue;
-    // El system prompt y la config de modulos viven solo en la DB; el resto
-    // son credenciales de una linea: se eliminan CR/LF para impedir que un
+    // El system prompt y las configs de modulos/canales viven solo en la DB; el
+    // resto son credenciales de una linea: se eliminan CR/LF para impedir que un
     // valor inyecte lineas adicionales (variables arbitrarias) en el .env.
-    const value =
-      key === 'system_prompt' || key === 'modules_config'
-        ? rawValue
-        : rawValue.replace(/[\r\n]/g, '').trim();
+    const value = DB_ONLY_KEYS.has(key) ? rawValue : rawValue.replace(/[\r\n]/g, '').trim();
     await pool.query(
       `INSERT INTO settings (key, value) VALUES ($1, $2)
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
@@ -143,7 +185,7 @@ function rewriteEnvFile(values: Record<string, string>): void {
     const envName = EDITABLE_KEYS[key];
     if (!envName) continue;
     // Claves que viven solo en la base de datos, no en el .env.
-    if (key === 'system_prompt' || key === 'modules_config') continue;
+    if (DB_ONLY_KEYS.has(key)) continue;
     const line = `${envName}=${value}`;
     const regex = new RegExp(`^${envName}=.*$`, 'm');
     if (regex.test(content)) {

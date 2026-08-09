@@ -10,6 +10,7 @@ import {
   TokenPermissions,
 } from '../services/apiTokens';
 import { handleWebMessage, getWebConversation } from '../services/conversation';
+import { isChannelEnabled } from '../settings';
 import { WIDGET_JS } from './widgetScript';
 
 // ============================================================================
@@ -127,6 +128,11 @@ publicApiRouter.post('/chat/messages', requirePerm('chat', 'read_write'), async 
   }
   if (!message || typeof message !== 'string' || !message.trim() || message.length > 4000) {
     res.status(400).json({ error: 'message requerido (1 a 4000 caracteres)' });
+    return;
+  }
+  // Canal web apagado desde Ajustes: no se recibe ni responde ningun mensaje.
+  if (!(await isChannelEnabled('web'))) {
+    res.status(403).json({ error: 'El canal web está desactivado' });
     return;
   }
   const visitorName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 120) : null;

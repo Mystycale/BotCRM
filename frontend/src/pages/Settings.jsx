@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Check, Eye, EyeOff, Plus, Trash2, Copy, KeyRound, AlertTriangle, Cpu, Pencil } from 'lucide-react';
+import { Lock, Check, Eye, EyeOff, Plus, Trash2, Copy, KeyRound, AlertTriangle, Cpu, Pencil, Power } from 'lucide-react';
 import { api } from '../api';
-import { MODULES, BOT_PERMISSION_LABELS, parseModulesConfig } from '../modules';
+import { MODULES, BOT_PERMISSION_LABELS, parseModulesConfig, CHANNELS, parseChannelsConfig } from '../modules';
 
 const CREDENTIAL_FIELDS = [
   { key: 'whatsapp_phone_number_id', label: 'Phone Number ID' },
@@ -93,6 +93,75 @@ function ModulesSection({ config, onChange }) {
               )}
               {!m.botOptions && !m.botFixed && (
                 <span className="text-xs text-slate-300 ml-auto">El bot no usa este módulo</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+// Encendido/apagado de canales de mensajería + token del bot de Telegram.
+function ChannelsSection({ config, onChange, token, onTokenChange }) {
+  const [showToken, setShowToken] = useState(false);
+  const setChannel = (id, patch) => onChange({ ...config, [id]: { ...config[id], ...patch } });
+  return (
+    <section className="bg-white rounded-xl shadow-sm p-5 lg:col-span-2">
+      <h3 className="flex items-center gap-2 font-semibold">
+        <Power size={16} className="text-slate-500" /> Canales de mensajería
+      </h3>
+      <p className="text-xs text-slate-500 mt-0.5 mb-4">
+        Apagá un canal para que el bot deje de <b>recibir y enviar</b> mensajes por su API. Útil para apagar
+        WhatsApp (que cobra por mensaje) y dejar solo Telegram, que es gratis.
+      </p>
+      <div className="divide-y">
+        {CHANNELS.map((ch) => {
+          const conf = config[ch.id] || { enabled: true };
+          const on = conf.enabled !== false;
+          return (
+            <div key={ch.id} className="py-3">
+              <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
+                <span className="flex items-center gap-1.5 w-full sm:w-36 font-medium text-sm">
+                  <ch.icon size={16} className="text-slate-500 shrink-0" /> {ch.label}
+                </span>
+                <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={(e) => setChannel(ch.id, { enabled: e.target.checked })}
+                  />
+                  <span className={on ? 'text-green-700 font-semibold' : 'text-slate-400'}>
+                    {on ? 'Encendido' : 'Apagado'}
+                  </span>
+                </label>
+                <span className="text-[11px] text-slate-400 sm:ml-auto w-full sm:w-auto sm:text-right">{ch.desc}</span>
+              </div>
+              {ch.id === 'telegram' && (
+                <div className="mt-2.5 sm:pl-[9.75rem]">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Token del bot (de @BotFather)</label>
+                  <div className="flex gap-2">
+                    <input
+                      type={showToken ? 'text' : 'password'}
+                      value={token || ''}
+                      onChange={(e) => onTokenChange(e.target.value)}
+                      placeholder="123456789:ABC-DEF1234ghIkl…"
+                      className="flex-1 border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-wa"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowToken((s) => !s)}
+                      aria-label={showToken ? 'Ocultar' : 'Ver'}
+                      className="px-3 rounded-lg border text-slate-500 hover:bg-slate-50 shrink-0"
+                    >
+                      {showToken ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Usa long-polling: no necesita webhook ni URL pública. Guardá los cambios y en unos segundos el bot
+                    queda activo. El bot conversa, transcribe notas de voz y aparece en Conversaciones igual que WhatsApp.
+                  </p>
+                </div>
               )}
             </div>
           );
@@ -632,6 +701,7 @@ function ApiTokensSection() {
 export default function Settings() {
   const [values, setValues] = useState(null);
   const [modulesConf, setModulesConf] = useState(null);
+  const [channelsConf, setChannelsConf] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
@@ -640,6 +710,7 @@ export default function Settings() {
     api.settings().then((s) => {
       setValues(s);
       setModulesConf(parseModulesConfig(s.modules_config));
+      setChannelsConf(parseChannelsConfig(s.channels_config));
     });
   }, []);
 
@@ -651,6 +722,12 @@ export default function Settings() {
   const onModulesChange = (conf) => {
     setModulesConf(conf);
     setValues((prev) => ({ ...prev, modules_config: JSON.stringify(conf) }));
+    setSaved(false);
+  };
+
+  const onChannelsChange = (conf) => {
+    setChannelsConf(conf);
+    setValues((prev) => ({ ...prev, channels_config: JSON.stringify(conf) }));
     setSaved(false);
   };
 
@@ -692,6 +769,14 @@ export default function Settings() {
       </header>
       <div className="flex-1 overflow-y-auto p-3 sm:p-6 grid gap-4 sm:gap-6 lg:grid-cols-2">
         {modulesConf && <ModulesSection config={modulesConf} onChange={onModulesChange} />}
+        {channelsConf && (
+          <ChannelsSection
+            config={channelsConf}
+            onChange={onChannelsChange}
+            token={values.telegram_bot_token}
+            onTokenChange={(v) => onChange('telegram_bot_token', v)}
+          />
+        )}
         <AiProvidersSection />
         <ApiTokensSection />
         <section className="bg-white rounded-xl shadow-sm p-5 space-y-4">

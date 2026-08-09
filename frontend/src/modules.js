@@ -1,4 +1,7 @@
-import { LayoutDashboard, Users, Calendar, FolderKanban, Package, Activity, MessagesSquare } from 'lucide-react';
+import {
+  LayoutDashboard, Users, Calendar, FolderKanban, Package, Activity, MessagesSquare,
+  MessageCircle, Globe, Send,
+} from 'lucide-react';
 
 // Catalogo de modulos gestionables desde Ajustes.
 // path: prefijo de ruta para el guard del sidebar.
@@ -20,6 +23,40 @@ export const BOT_PERMISSION_LABELS = {
   read: 'Solo lectura',
   read_write: 'Lectura y escritura',
 };
+
+// Canales de mensajería: metadatos de UI (icono/color) compartidos por
+// Conversaciones, el chat y Ajustes. El color es la marca de cada canal.
+export const CHANNEL_META = {
+  whatsapp: { label: 'WhatsApp', icon: MessageCircle, badge: 'bg-green-500', text: 'text-green-500' },
+  web: { label: 'Chat web', icon: Globe, badge: 'bg-sky-500', text: 'text-sky-500' },
+  telegram: { label: 'Telegram', icon: Send, badge: 'bg-[#229ED9]', text: 'text-[#229ED9]' },
+};
+
+// Canales gestionables desde Ajustes (encender/apagar recepción y envío).
+export const CHANNELS = [
+  { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle, desc: 'Mensajes vía la API de Meta (tiene costo por mensaje).' },
+  { id: 'web', label: 'Chat web', icon: Globe, desc: 'Widget / API pública embebida en páginas web.' },
+  { id: 'telegram', label: 'Telegram', icon: Send, desc: 'Bot de Telegram por long-polling (gratis).' },
+];
+
+export const DEFAULT_CHANNELS_CONFIG = {
+  whatsapp: { enabled: true },
+  web: { enabled: true },
+  telegram: { enabled: true },
+};
+
+export function parseChannelsConfig(raw) {
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    const merged = {};
+    for (const [id, def] of Object.entries(DEFAULT_CHANNELS_CONFIG)) {
+      merged[id] = { ...def, ...(parsed[id] || {}) };
+    }
+    return merged;
+  } catch {
+    return { ...DEFAULT_CHANNELS_CONFIG };
+  }
+}
 
 export const DEFAULT_MODULES_CONFIG = {
   kanban: { enabled: true, bot: 'read_write' },

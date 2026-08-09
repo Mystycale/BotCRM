@@ -20,6 +20,8 @@ const NODES = [
   { id: 'guard', label: 'Guardia IA', icon: Shield, desc: 'Detección de prompt injection' },
   { id: 'stock', label: 'Stock', icon: Package, desc: 'Catálogo leído por el bot' },
   { id: 'web_api', label: 'API Web', icon: Globe, desc: 'Chat desde páginas web (tokens)' },
+  { id: 'telegram_in', label: 'Telegram In', icon: Send, desc: 'Mensajes entrantes de Telegram' },
+  { id: 'telegram_out', label: 'Telegram Out', icon: Send, desc: 'Respuestas enviadas por Telegram' },
 ];
 
 const STATUS_COLORS = { ok: 'text-green-600', error: 'text-red-600', skip: 'text-amber-600' };
@@ -110,7 +112,7 @@ export default function Dashboard() {
         </div>
         {/* Modulos de soporte */}
         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-          {['db', 'summary', 'pause', 'calendar', 'projects', 'guard', 'stock', 'web_api'].map((id) => (
+          {['db', 'summary', 'pause', 'calendar', 'projects', 'guard', 'stock', 'web_api', 'telegram_in', 'telegram_out'].map((id) => (
             <Node
               key={id}
               node={NODES.find((n) => n.id === id)}

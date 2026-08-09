@@ -11,9 +11,15 @@
 
 **BotCRM**: un CRM propio para una empresa de servicios tecnológicos (Sanvar Devs) que:
 
-- Recibe y responde mensajes de WhatsApp vía **Meta WhatsApp Cloud API**, usando un agente
-  de IA (**Groq**, modelos Llama) que conversa con clientes potenciales, ofrece el catálogo
-  de servicios/productos/combos, agenda llamadas, y captura datos del cliente.
+- Recibe y responde mensajes por **tres canales**, todos contra el **mismo pipeline** de IA:
+  **WhatsApp** (Meta Cloud API, vía webhook), **chat web** (widget/API pública embebible `/v1`)
+  y **Telegram** (bot por long-polling). El agente de IA (proveedor configurable: Groq/Llama por
+  defecto) conversa con clientes potenciales, ofrece el catálogo de servicios/productos/combos,
+  agenda llamadas, transcribe notas de voz y captura datos del cliente. Cada conversación queda
+  marcada con su canal de origen (`contacts.channel`).
+- Cada canal se puede **encender/apagar** desde Ajustes → *Canales de mensajería*. Un canal
+  apagado **no recibe ni envía** por su API (pensado, p. ej., para apagar WhatsApp —que cobra
+  por mensaje— y operar solo con Telegram, que es gratis). Ver §5, subsección de Canales.
 - Guarda cada conversación como una **oportunidad** en un **Kanban** (Nuevo → En conversación
   → Ganado/Perdido). Un mismo cliente puede tener varias oportunidades a lo largo del tiempo
   (una nueva se crea automáticamente si todas las anteriores están cerradas).
@@ -26,8 +32,8 @@
   configura el permiso del bot sobre cada uno (ninguno / solo lectura / lectura y escritura),
   edita credenciales (se sincronizan al `.env`) y el system prompt del agente.
 - Tiene un **Monitor** en tiempo real (estilo n8n de solo lectura) que muestra los nodos del
-  flujo (Webhook, Whisper, LLM, WhatsApp Out, DB, Resumen, Pausa, Calendario, Proyectos,
-  Guardia, Stock) iluminándose según pasan eventos, vía WebSocket.
+  flujo (Webhook, Whisper, LLM, WhatsApp Out, Telegram In/Out, API Web, DB, Resumen, Pausa,
+  Calendario, Proyectos, Guardia, Stock) iluminándose según pasan eventos, vía WebSocket.
 - Tiene una **guardia anti prompt-injection**: un clasificador con un modelo Groq pequeño
   detecta manipulación del bot o uso fuera del negocio; a los 2 strikes, el bot se desactiva
   permanentemente para ese contacto (visible en el CRM).
@@ -35,8 +41,10 @@
   IP (cooldown → baneo), geolocalización de intentos, y una **consola de seguridad web
   independiente** en el puerto 5000 (solo local) para ver eventos y gestionar bloqueos.
 
-Todo corre en **Docker Compose**, con PostgreSQL persistente, expuesto a internet solo para
-el webhook de WhatsApp vía **Cloudflare Tunnel** (dominio `sanvardevs.men`).
+Todo corre en **Docker Compose**, con PostgreSQL persistente, expuesto a internet vía
+**Cloudflare Tunnel** (dominio `sanvardevs.men`) solo para el webhook de WhatsApp y la API
+pública `/v1`. **Telegram no necesita exposición pública**: usa long-polling saliente, así que
+funciona igual en local y en VPS sin abrir ninguna URL entrante.
 
 ---
 
@@ -49,9 +57,12 @@ el webhook de WhatsApp vía **Cloudflare Tunnel** (dominio `sanvardevs.men`).
 | Base de datos | PostgreSQL 16 | Volumen Docker `pgdata`, migraciones aditivas simples en `db.ts` |
 | Cola / timers | Redis 7 + BullMQ | Usado solo para el timer de auto-reanudación de 2 min |
 | Tiempo real | Socket.IO | Backend emite eventos; frontend los consume para actualizar UI sin refrescar |
-| IA (chat) | Groq API — `llama-3.3-70b-versatile` (configurable) | Con **tool calling** (function calling estilo OpenAI) |
-| IA (transcripción) | Groq API — `whisper-large-v3-turbo` (configurable) | Para notas de voz |
-| IA (guardia) | Groq API — `llama-3.1-8b-instant` (configurable) | Modelo chico/rápido, clasificador anti-injection |
+| IA (chat) | Proveedor compatible con OpenAI, configurable (Groq/Llama por defecto; también NVIDIA, OpenAI, OpenRouter…) | Con **tool calling**. Se elige proveedor+modelo por uso (chat/transcripción/guardia) en Ajustes; ver `services/aiProviders.ts` |
+| IA (transcripción) | Proveedor configurable — `whisper-large-v3-turbo` por defecto | Para notas de voz (WhatsApp y Telegram) |
+| IA (guardia) | Proveedor configurable — `llama-3.1-8b-instant` por defecto | Modelo chico/rápido, clasificador anti-injection |
+| Canal WhatsApp | Meta WhatsApp Cloud API (webhook) | Entrante por `/webhook/whatsapp`, saliente por Graph API |
+| Canal Telegram | Telegram Bot API (long-polling) | `services/telegram.ts` + worker en `conversation.ts`; sin webhook ni URL pública |
+| Canal web | Widget JS + API pública `/v1` | `routes/publicApi.ts`, tokens propios, CORS abierto |
 | Túnel público | Cloudflare Tunnel (`cloudflared`) | Único punto de entrada público; nada abre puertos directo |
 | Reverse proxy interno | Nginx (dentro del contenedor `frontend`) | Sirve el build de React y proxea `/api` y `/socket.io` al backend |
 
@@ -81,14 +92,19 @@ BotCRM/
 │       ├── sockets.ts           # Singleton de Socket.IO Server + auth JWT en el handshake
 │       ├── events.ts            # logEvent(): inserta en module_events y emite 'module:event' (alimenta el Monitor)
 │       ├── auth.ts              # login(), loginVisit(), requireAuth() middleware, JWT_SECRET
-│       ├── settings.ts          # getSetting/saveSettings, EDITABLE_KEYS, modules_config, botPermission()
+│       ├── settings.ts          # getSetting/saveSettings, EDITABLE_KEYS, modules_config, channels_config, botPermission(), isChannelEnabled()
 │       ├── routes/
 │       │   ├── webhook.ts       # GET (verify) y POST (mensajes entrantes) del webhook de Meta
+│       │   ├── publicApi.ts     # API pública /v1 (canal web): tokens propios, CORS, rate-limit por token
+│       │   ├── widgetScript.ts  # WIDGET_JS: widget embebible (Shadow DOM) servido por /v1/widget.js
 │       │   └── api.ts           # Todas las rutas /api/* protegidas por requireAuth (excepto login/visit)
 │       ├── services/
-│       │   ├── whatsapp.ts      # sendText, downloadMedia, verifySignature (HMAC del webhook)
-│       │   ├── groq.ts          # chatWithTools() (tool-calling), transcribeAudio()
-│       │   ├── conversation.ts  # ORQUESTADOR PRINCIPAL: procesa cada mensaje entrante (ver §5)
+│       │   ├── whatsapp.ts      # Transporte WhatsApp: sendText, downloadMedia, verifySignature (HMAC del webhook)
+│       │   ├── telegram.ts      # Transporte Telegram: sendTelegramText, getUpdates (long-polling), descarga/transcripción de voz
+│       │   ├── groq.ts          # chatWithTools() (tool-calling), transcribeAudio() — resuelven proveedor vía aiProviders
+│       │   ├── aiProviders.ts   # Multi-proveedor de IA: CRUD + asignación proveedor/modelo por uso (chat/whisper/guard)
+│       │   ├── conversation.ts  # ORQUESTADOR: generateReply() (motor común) + entradas por canal + worker Telegram (ver §5)
+│       │   ├── apiTokens.ts     # Tokens de la API pública: hash, verificación, rate-limit, contadores de uso
 │       │   ├── pause.ts         # Pausa manual/automática, timer de 2 min via BullMQ, strikes de seguridad
 │       │   ├── summary.ts       # Regenera el resumen IA de una oportunidad
 │       │   ├── calendar.ts      # Tool agendar_llamada, deteccion de citas duplicadas
@@ -106,12 +122,13 @@ BotCRM/
 │       ├── main.jsx, App.jsx    # Router (react-router-dom), rutas protegidas por JWT en localStorage
 │       ├── api.js                # Cliente fetch fino con manejo de 401 -> logout
 │       ├── socket.js             # Cliente Socket.IO (auth: token)
-│       ├── modules.js            # Catalogo de modulos + parseModulesConfig() (espejo del backend)
+│       ├── modules.js            # Catalogo de modulos + canales (CHANNELS/CHANNEL_META) + parsers (espejo del backend)
 │       ├── components/
 │       │   ├── Layout.jsx        # Sidebar dinamico (oculta modulos desactivados) + redirect guard
+│       │   ├── ChatPanel.jsx     # Vista de chat compartida por /chat/:id y Conversaciones (badge por canal)
 │       │   └── FieldsEditor.jsx  # Editor generico de pares clave/valor (usado en Contactos y Proyectos)
 │       └── pages/
-│           ├── Login.jsx, Kanban.jsx, Chat.jsx, Contacts.jsx, ContactDetail.jsx,
+│           ├── Login.jsx, Kanban.jsx, Chat.jsx, Conversations.jsx, Contacts.jsx, ContactDetail.jsx,
 │           │   Calendar.jsx, Projects.jsx, Stock.jsx, Dashboard.jsx, Settings.jsx
 └── docs/
     ├── Guia-Operativa-BotCRM.pdf     # Manual para el dueño del proyecto (no tecnico)
@@ -125,9 +142,9 @@ BotCRM/
 
 | Tabla | Campos clave | Notas |
 |---|---|---|
-| `contacts` | `id, wa_id (UNIQUE), name, email, company, notes, custom_fields (JSONB), created_at` | `wa_id` es el teléfono de WhatsApp — **inmutable**, es el identificador de Meta. `notes` es **solo para el humano**, nunca se expone al bot. |
+| `contacts` | `id, wa_id (UNIQUE), name, email, company, notes, custom_fields (JSONB), channel, created_at` | `wa_id` = identificador **inmutable** del contacto según su canal: el teléfono en WhatsApp, `web:<visitorId>` en web, `tg:<chatId>` en Telegram. `channel ∈ (whatsapp, web, telegram)` (CHECK). `notes` es **solo para el humano**, nunca se expone al bot. |
 | `opportunities` | `id, contact_id FK, stage (nuevo/en_conversacion/ganado/perdido), summary, created_at, closed_at` | Un contacto puede tener varias; solo se reusa una si está `nuevo`/`en_conversacion`. |
-| `messages` | `id, opportunity_id FK, direction (in/out), sender (cliente/bot/humano), type, content, transcription, wa_message_id, created_at` | `wa_message_id` se usa para **deduplicar** reintentos del webhook de Meta. |
+| `messages` | `id, opportunity_id FK, direction (in/out), sender (cliente/bot/humano), type, content, transcription, wa_message_id, created_at` | `wa_message_id` **deduplica** reintentos: el id de Meta en WhatsApp, `tg:<chat>:<msg>` en Telegram, `null` en web. |
 | `bot_status` | `contact_id PK/FK, is_paused, paused_reason, last_human_message_at, injection_attempts` | `paused_reason`: `'manual' \| 'humano_escribiendo' \| 'seguridad' \| null`. |
 | `settings` | `key PK, value` | Key/value genérico; ver `EDITABLE_KEYS` en `settings.ts`. |
 | `users` | `id, email UNIQUE, password_hash, created_at` | Un solo admin, sembrado desde `ADMIN_EMAIL`/`ADMIN_PASSWORD` del `.env` en el primer arranque (`seedAdmin()`). |
@@ -143,13 +160,22 @@ Migraciones: el proyecto **no usa un sistema de migraciones formal** (no hay Kne
 lista de `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` para cambios posteriores al esquema
 inicial. **Si agregás una columna nueva a una tabla existente, tenés que agregar su propio
 `ALTER TABLE IF NOT EXISTS` en `migrate()`** — si solo la agregás al `CREATE TABLE`, las bases
-de datos ya creadas no la van a tener.
+de datos ya creadas no la van a tener. Lo mismo aplica a **constraints**: al ampliar el CHECK de
+`contacts.channel` (para admitir `telegram`) se hace en `migrate()` con
+`ALTER TABLE ... DROP CONSTRAINT IF EXISTS contacts_channel_check` seguido de un `ADD CONSTRAINT`
+con la lista nueva — idempotente en cada arranque, porque un `CREATE TABLE IF NOT EXISTS` no
+altera una tabla que ya existe.
 
 ---
 
 ## 5. Flujo de un mensaje entrante (el corazón del sistema)
 
-Archivo: `backend/src/services/conversation.ts`, función `handleIncomingMessage()`.
+Archivo: `backend/src/services/conversation.ts`. El **motor común** de todos los canales es
+`generateReply(contact, opp, texto)`: hace el chequeo de pausa, la guardia anti-injection, arma
+el contexto/tools por permisos y corre el loop de tool-calling. **No envía** la respuesta: cada
+canal decide cómo entregarla. Abajo se describe el flujo de **WhatsApp** (el canónico); los
+otros canales entran al mismo motor por puntos de entrada distintos (ver la subsección *Canales*
+más abajo).
 
 1. **Webhook** (`routes/webhook.ts`) recibe el POST de Meta, valida la firma HMAC
    (`X-Hub-Signature-256` con `WHATSAPP_APP_SECRET`, usando `crypto.timingSafeEqual`),
@@ -183,7 +209,10 @@ Archivo: `backend/src/services/conversation.ts`, función `handleIncomingMessage
 9. Se llama a `chatWithTools()` (Groq), y si el modelo pide ejecutar una tool, se resuelve
    localmente y se le devuelve el resultado (loop de hasta 3 iteraciones) antes de tomar la
    respuesta final de texto.
-10. La respuesta se envía por WhatsApp (`sendText`), se guarda, y si la oportunidad estaba en
+10. Los pasos 6–11 corren dentro de un **turno con debounce**: el mensaje entrante se guarda y
+    se agenda (`scheduleAgentReply`); ~2 s después `flushAgentReply` llama a `generateReply` y
+    entrega la respuesta por el transporte del canal (`deliverReply`: `sendText` en WhatsApp,
+    `sendTelegramText` en Telegram, nada en web). Se guarda, y si la oportunidad estaba en
     `nuevo` pasa a `en_conversacion`.
 11. Se dispara (fire-and-forget) `regenerateSummary()`: otra llamada a Groq que resume la
     conversación completa en un párrafo, guardado en `opportunities.summary`.
@@ -196,6 +225,44 @@ En **ninguna** de las tools (`agendar_llamada`, `consultar_proyectos`,
 (inyectado en el código, no en los argumentos de la tool). Esto es lo que garantiza que un
 cliente **nunca** pueda leer o escribir datos de otro cliente, sin importar qué tan bien
 "convenza" al modelo con prompt injection. **Si agregás una tool nueva, respetá este patrón.**
+
+### Canales de mensajería (WhatsApp / Web / Telegram) y su on/off
+
+Los tres canales comparten `generateReply()` y difieren solo en cómo **entran** los mensajes y
+cómo **salen** las respuestas. La marca del canal vive en `contacts.channel` y el identificador
+del contacto (`wa_id`) es el teléfono (WhatsApp), `web:<visitorId>` (web) o `tg:<chatId>`
+(Telegram).
+
+- **WhatsApp** — entra por el webhook de Meta (`routes/webhook.ts` → `handleIncomingMessage`).
+  Sale por la Graph API (`whatsapp.ts` `sendText`). Usa **debounce**.
+- **Telegram** — entra por **long-polling**: `startTelegramWorker()` (arrancado en `index.ts`)
+  mantiene un `getUpdates` abierto (`services/telegram.ts`) y cada mensaje va a
+  `handleTelegramMessage`. Sale por `sendTelegramText`. Usa **debounce** y transcribe notas de
+  voz igual que WhatsApp. **No usa webhook** ni URL pública: el worker primero hace
+  `deleteWebhook` para garantizar el long-polling y avanza el `offset` por update; la
+  deduplicación reusa `wa_message_id` con la forma `tg:<chat>:<msg>`.
+- **Web** — entra por la API pública `POST /v1/chat/messages` (`routes/publicApi.ts` →
+  `handleWebMessage`), que devuelve la respuesta del bot en el **mismo HTTP response** (no hay
+  envío saliente; el widget lee también los mensajes del asesor humano por polling con
+  `GET /v1/chat/messages`). **No usa debounce** (es petición/respuesta sincrónica).
+
+**Debounce** (`DEBOUNCE_MS`, default 2000 ms, compartido por WhatsApp y Telegram): tras cada
+mensaje se espera una ventana corta; si llega otro del mismo contacto, el timer se reinicia y el
+bot responde **una sola vez** con todo junto. Vive en memoria (`pendingTurns` Map por
+`contact.id`); un reinicio dentro de la ventana pierde ese turno (el mensaje queda guardado). El
+envío final se despacha por canal en `deliverReply()` desde `flushAgentReply`.
+
+**On/off por canal** (Ajustes → *Canales de mensajería*):
+- Fuente de verdad: `settings.channels_config` (JSON en la tabla `settings`, **solo DB** — igual
+  que `modules_config`; **no** se escribe al `.env`). Estructura:
+  `{ whatsapp:{enabled}, web:{enabled}, telegram:{enabled} }`. Helper: `isChannelEnabled(id)` en
+  `settings.ts` (activo salvo `enabled:false` explícito). Espejo en el frontend:
+  `CHANNELS`/`parseChannelsConfig`/`CHANNEL_META` en `modules.js`.
+- Un canal **apagado no recibe ni envía**: WhatsApp ignora el webhook entrante (responde 200 y
+  no procesa) y bloquea el envío manual; el worker de Telegram deja de sondear; la API web
+  responde `403`. Además, `flushAgentReply` reverifica el interruptor antes de enviar (por si el
+  canal se apagó durante la ventana de debounce). El token del bot de Telegram se guarda en
+  `settings.telegram_bot_token` (→ `.env` `TELEGRAM_BOT_TOKEN`) y es editable en la misma sección.
 
 ---
 
@@ -307,6 +374,7 @@ Esto es un subsistema **separado** de la seguridad conversacional del bot; prote
 | Variable | Propósito |
 |---|---|
 | `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_APP_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | Credenciales de Meta Cloud API. Editables desde Ajustes (se sincronizan acá). |
+| `TELEGRAM_BOT_TOKEN` | Token del bot de Telegram (de @BotFather). Editable desde Ajustes → *Canales de mensajería*. Si falta o el canal Telegram está apagado, el worker de long-polling no sondea. |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Token del túnel (`cloudflared`), no editable desde el CRM. |
 | `PUBLIC_WEBHOOK_URL` | Referencia informativa de la URL pública (`https://whatsapp.sanvardevs.men`). |
 | `GROQ_API_KEY`, `GROQ_CHAT_MODEL`, `GROQ_WHISPER_MODEL`, `GROQ_GUARD_MODEL` | Editables desde Ajustes. |
@@ -340,8 +408,11 @@ cloudflared # cloudflare/cloudflared:latest, token del tunel, unico puente a int
 ```
 
 Red interna `botcrm` (bridge) — todos los contenedores se resuelven por nombre de servicio
-(`backend`, `postgres`, `redis`, `frontend`). El túnel de Cloudflare apunta hoy a
-`http://backend:3000` para el hostname `whatsapp.sanvardevs.men` (ruta del webhook).
+(`backend`, `postgres`, `redis`, `frontend`). El túnel de Cloudflare apunta a
+`http://backend:3000` para los hostnames `whatsapp.sanvardevs.men` (webhook) y
+`api.sanvardevs.men` (API pública `/v1`, canal web). **Telegram no pasa por el túnel**: su
+worker hace conexiones **salientes** a la API de Telegram, así que no necesita ninguna ruta
+entrante.
 
 **Comandos de referencia:**
 ```bash
@@ -383,8 +454,9 @@ feature, con este patrón (útil para replicarlo):
 ## 13. Invariantes que NO hay que romper
 
 1. **`contacts.wa_id` es inmutable.** El endpoint `PATCH /api/contacts/:id` rechaza
-   explícitamente cualquier body que incluya `wa_id` (`400`). Es el identificador con el que
-   Meta enruta los mensajes.
+   explícitamente cualquier body que incluya `wa_id` (`400`). Es el identificador del contacto
+   por canal (teléfono en WhatsApp; `web:<id>` / `tg:<chatId>` en web/Telegram) con el que se
+   enrutan los mensajes.
 2. **`contacts.notes` nunca se expone al bot.** Es el único campo de contacto que
    `buildContactDataLines()` (en `contacts.ts`) omite a propósito.
 3. **El `contact_id` de las tools del bot siempre viene del servidor**, nunca de los argumentos
@@ -408,6 +480,10 @@ feature, con este patrón (útil para replicarlo):
    del proceso (sobrevive reinicios del contenedor backend).
 10. **Los campos de precio en `stock_items`/`combos` son `NUMERIC(12,2)`**, no `FLOAT` —
     evita errores de redondeo en dinero.
+11. **Un canal apagado (`channels_config`) no debe recibir ni enviar.** Los tres puntos de
+    entrada (webhook de WhatsApp, worker de Telegram, API web `/v1/chat/messages`) y las salidas
+    (`deliverReply` del bot y el envío manual del asesor) consultan `isChannelEnabled()`. Al
+    agregar un canal nuevo, respetá este gateo en **ambos** sentidos (entrada y salida).
 
 ---
 
@@ -452,7 +528,11 @@ Proyectos, Stock):
 - Empresa: **Sanvar Devs**, servicios tecnológicos (desarrollo web/móvil, automatizaciones IA,
   consultoría). Número de WhatsApp Business real: `+1 (809) 751-1932`.
 - Dominio: `sanvardevs.men`, gestionado en Cloudflare. Subdominio del webhook:
-  `whatsapp.sanvardevs.men`.
+  `whatsapp.sanvardevs.men`; API pública `/v1`: `api.sanvardevs.men`.
+- **Telegram** (`@SANVARDEVS_BOT`) es el canal alternativo **gratuito**: la API de WhatsApp
+  cobra por mensaje, así que el plan es operar principalmente por Telegram y apagar WhatsApp
+  desde Ajustes cuando convenga (el on/off por canal existe justamente para eso). El canal web
+  (widget/API `/v1`) también sigue disponible.
 - Es un proyecto de **un solo usuario admin** (no hay roles ni multiusuario) — decisión
   explícita para mantenerlo simple.
 - El catálogo de servicios **ya no está hardcodeado en el prompt**: se reemplazó por el

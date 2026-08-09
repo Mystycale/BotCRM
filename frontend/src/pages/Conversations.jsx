@@ -1,13 +1,15 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Search, X, Globe, MessageCircle, PauseCircle, Ban, MessagesSquare, Bot, User } from 'lucide-react';
+import { Search, X, Globe, MessageCircle, Send, PauseCircle, Ban, MessagesSquare, Bot, User } from 'lucide-react';
 import { api } from '../api';
 import { getSocket } from '../socket';
+import { CHANNEL_META } from '../modules';
 import ChatPanel from '../components/ChatPanel';
 
 const FILTERS = [
   { id: 'all', label: 'Todos' },
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
   { id: 'web', label: 'Web', icon: Globe },
+  { id: 'telegram', label: 'Telegram', icon: Send },
 ];
 
 function timeLabel(ts) {
@@ -24,18 +26,18 @@ function timeLabel(ts) {
 
 function Avatar({ name, channel }) {
   const initial = (name || '?').trim().charAt(0).toUpperCase() || '?';
+  const meta = CHANNEL_META[channel] || CHANNEL_META.whatsapp;
+  const Icon = meta.icon;
   return (
     <div className="relative shrink-0">
       <div className="w-11 h-11 rounded-full bg-wa-dark/10 text-wa-deep flex items-center justify-center font-bold">
         {initial}
       </div>
       <span
-        className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center text-white ${
-          channel === 'web' ? 'bg-sky-500' : 'bg-green-500'
-        }`}
-        title={channel === 'web' ? 'Canal web' : 'WhatsApp'}
+        className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center text-white ${meta.badge}`}
+        title={meta.label}
       >
-        {channel === 'web' ? <Globe size={10} /> : <MessageCircle size={10} />}
+        <Icon size={10} />
       </span>
     </div>
   );
@@ -180,6 +182,7 @@ export default function Conversations() {
               <span className="inline-flex items-center gap-1"><User size={12} /> asesor</span>
               <span className="inline-flex items-center gap-1"><MessageCircle size={12} /> WhatsApp</span>
               <span className="inline-flex items-center gap-1"><Globe size={12} /> web</span>
+              <span className="inline-flex items-center gap-1"><Send size={12} /> Telegram</span>
             </p>
           </div>
         )}

@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { getSetting } from '../settings';
+import { getSetting, isChannelEnabled } from '../settings';
 import { verifySignature } from '../services/whatsapp';
 import { handleIncomingMessage } from '../services/conversation';
 import { logEvent } from '../events';
@@ -32,6 +32,12 @@ webhookRouter.post('/whatsapp', async (req: Request, res: Response) => {
 
   // Responder 200 de inmediato: Meta reintenta si tardamos.
   res.sendStatus(200);
+
+  // Canal WhatsApp apagado desde Ajustes: no se recibe ni procesa nada.
+  if (!(await isChannelEnabled('whatsapp'))) {
+    await logEvent('webhook', 'skip', 'Canal WhatsApp desactivado; mensaje entrante ignorado');
+    return;
+  }
 
   try {
     const body = req.body as {

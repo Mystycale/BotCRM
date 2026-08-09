@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
 import { login, loginVisit, requireAuth } from '../auth';
-import { getAllSettings, saveSettings, EDITABLE_KEYS } from '../settings';
+import { getAllSettings, saveSettings, EDITABLE_KEYS, isChannelEnabled } from '../settings';
 import { sendText } from '../services/whatsapp';
+import { sendTelegramText } from '../services/telegram';
 import { setManualPause, onHumanMessage, getBotStatus } from '../services/pause';
 import { createAppointment } from '../services/calendar';
 import { createToken, listTokens, deleteToken, sanitizePermissions } from '../services/apiTokens';
@@ -152,12 +153,21 @@ apiRouter.post('/opportunities/:id/messages', async (req: Request, res: Response
     return;
   }
   const opp = rows[0];
+  // Canal apagado desde Ajustes: no se envia por su API (WhatsApp o Telegram).
+  if (opp.channel !== 'web' && !(await isChannelEnabled(opp.channel))) {
+    res.status(409).json({ error: `El canal ${opp.channel} está desactivado en Ajustes; reactivalo para enviar mensajes.` });
+    return;
+  }
+  const outTag = opp.channel === 'telegram' ? 'telegram_out' : 'whatsapp_out';
   try {
     let waId: string | null = null;
     if (opp.channel === 'web') {
       // Canal web: no hay envio saliente; el widget recibe el mensaje al hacer
       // polling de la conversacion. Solo se persiste y se emite al CRM.
       await logEvent('web_api', 'ok', `Mensaje manual del asesor para visitante web (oportunidad ${id})`);
+    } else if (opp.channel === 'telegram') {
+      waId = await sendTelegramText(opp.wa_id, text.trim());
+      await logEvent('telegram_out', 'ok', `Mensaje manual enviado a ${opp.wa_id}`);
     } else {
       waId = await sendText(opp.wa_id, text.trim());
       await logEvent('whatsapp_out', 'ok', `Mensaje manual enviado a ${opp.wa_id}`);
@@ -172,7 +182,7 @@ apiRouter.post('/opportunities/:id/messages', async (req: Request, res: Response
     void regenerateSummary(id);
     res.status(201).json(ins.rows[0]);
   } catch (e) {
-    await logEvent('whatsapp_out', 'error', (e as Error).message);
+    await logEvent(outTag, 'error', (e as Error).message);
     res.status(502).json({ error: (e as Error).message });
   }
 });
@@ -288,12 +298,14 @@ apiRouter.put('/settings', async (req: Request, res: Response) => {
     res.status(400).json({ error: `Claves invalidas: ${invalid.join(', ')}` });
     return;
   }
-  if (values.modules_config !== undefined) {
-    try {
-      JSON.parse(values.modules_config);
-    } catch {
-      res.status(400).json({ error: 'modules_config debe ser JSON valido' });
-      return;
+  for (const jsonKey of ['modules_config', 'channels_config'] as const) {
+    if (values[jsonKey] !== undefined) {
+      try {
+        JSON.parse(values[jsonKey]);
+      } catch {
+        res.status(400).json({ error: `${jsonKey} debe ser JSON valido` });
+        return;
+      }
     }
   }
   await saveSettings(values);

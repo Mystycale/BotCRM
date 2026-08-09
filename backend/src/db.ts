@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS contacts (
   company TEXT DEFAULT '',
   notes TEXT DEFAULT '',
   custom_fields JSONB NOT NULL DEFAULT '{}',
-  channel TEXT NOT NULL DEFAULT 'whatsapp' CHECK (channel IN ('whatsapp','web')),
+  channel TEXT NOT NULL DEFAULT 'whatsapp' CHECK (channel IN ('whatsapp','web','telegram')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -175,6 +175,12 @@ export async function migrate(): Promise<void> {
   await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS custom_fields JSONB NOT NULL DEFAULT '{}'`);
   await pool.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'whatsapp'`);
   await pool.query(`ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS message_count BIGINT NOT NULL DEFAULT 0`);
+  // El CHECK original solo admitia 'whatsapp','web'. Se reemplaza para admitir
+  // tambien 'telegram' en bases ya existentes (idempotente en cada arranque).
+  await pool.query('ALTER TABLE contacts DROP CONSTRAINT IF EXISTS contacts_channel_check');
+  await pool.query(
+    `ALTER TABLE contacts ADD CONSTRAINT contacts_channel_check CHECK (channel IN ('whatsapp','web','telegram'))`
+  );
 }
 
 export async function seedAdmin(): Promise<void> {

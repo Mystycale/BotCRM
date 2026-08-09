@@ -3,12 +3,20 @@ import { emit } from '../sockets';
 import { logEvent } from '../events';
 import { chatWithTools, transcribeAudio, ChatMessage, ToolDefinition } from './groq';
 import { sendText, downloadMedia } from './whatsapp';
+import {
+  sendTelegramText,
+  downloadTelegramFile,
+  getTelegramUpdates,
+  deleteTelegramWebhook,
+  getTelegramToken,
+  TelegramUpdate,
+} from './telegram';
 import { getBotStatus, registerSuspiciousAttempt, MAX_INJECTION_ATTEMPTS } from './pause';
 import { classifyMessage } from './guard';
 import { buildCatalogContext } from './stock';
 import { updateContactTool, updateContactFromBot } from './contacts';
 import { regenerateSummary } from './summary';
-import { getSetting, getModulesConfig, botPermission } from '../settings';
+import { getSetting, getModulesConfig, botPermission, isChannelEnabled, ChannelId } from '../settings';
 import {
   scheduleCallTool,
   createAppointment,
@@ -39,13 +47,13 @@ interface Contact {
   id: number;
   wa_id: string;
   name: string | null;
-  channel: 'whatsapp' | 'web';
+  channel: ChannelId;
 }
 
 async function upsertContact(
   identifier: string,
   name: string | null,
-  channel: 'whatsapp' | 'web'
+  channel: ChannelId
 ): Promise<Contact> {
   const { rows } = await pool.query(
     `INSERT INTO contacts (wa_id, name, channel) VALUES ($1, $2, $3)
@@ -197,7 +205,9 @@ async function generateReply(contact: Contact, opp: { id: number; stage: string 
     const channelLine =
       contact.channel === 'web'
         ? 'Canal de esta conversacion: chat web del sitio (el cliente escribe desde una pagina web, no desde WhatsApp).'
-        : 'Canal de esta conversacion: WhatsApp.';
+        : contact.channel === 'telegram'
+          ? 'Canal de esta conversacion: Telegram.'
+          : 'Canal de esta conversacion: WhatsApp.';
 
     const schedulingContext = `\n\n${nowContextLine()}\n${channelLine}${
       toolLines.length > 0 ? `\nHerramientas disponibles:\n${toolLines.join('\n')}` : ''
@@ -312,7 +322,20 @@ async function generateReply(contact: Contact, opp: { id: number; stage: string 
   }
 }
 
-// ---- Canal WhatsApp (webhook de Meta) ---------------------------------------
+// ---- Canales con debounce (WhatsApp + Telegram) -----------------------------
+
+// Entrega la respuesta del bot por el transporte del canal. El canal web no
+// tiene envio saliente: el widget la recibe al hacer polling de la conversacion.
+async function deliverReply(contact: Contact, text: string): Promise<string | null> {
+  if (contact.channel === 'web') return null;
+  if (contact.channel === 'telegram') return sendTelegramText(contact.wa_id, text);
+  return sendText(contact.wa_id, text);
+}
+
+// Etiqueta de evento de salida segun el canal (para el monitor).
+function outLogTag(channel: ChannelId): 'whatsapp_out' | 'telegram_out' {
+  return channel === 'telegram' ? 'telegram_out' : 'whatsapp_out';
+}
 
 // Debounce por contacto: tras cada mensaje se espera una ventana corta antes
 // de responder; si el cliente manda otro mensaje dentro de la ventana (gente
@@ -320,7 +343,7 @@ async function generateReply(contact: Contact, opp: { id: number; stage: string 
 // bot responde UNA sola vez con todo el contexto. Vive en memoria: si el
 // backend se reinicia justo dentro de la ventana, ese turno no se responde
 // (el mensaje queda guardado y visible en el CRM) — compromiso aceptado para
-// una espera de ~2 segundos.
+// una espera de ~2 segundos. Se usa para WhatsApp y Telegram por igual.
 const DEBOUNCE_MS = Number(process.env.WHATSAPP_DEBOUNCE_MS || 2000);
 
 interface PendingTurn {
@@ -332,28 +355,35 @@ interface PendingTurn {
 
 const pendingTurns = new Map<number, PendingTurn>();
 
-function scheduleWhatsAppReply(contact: Contact, opp: { id: number; stage: string }, text: string): void {
+function scheduleAgentReply(contact: Contact, opp: { id: number; stage: string }, text: string): void {
   const prev = pendingTurns.get(contact.id);
   if (prev) {
     clearTimeout(prev.timer);
     if (text) prev.texts.push(text);
     prev.opp = opp;
-    prev.timer = setTimeout(() => void flushWhatsAppReply(contact.id), DEBOUNCE_MS);
+    prev.timer = setTimeout(() => void flushAgentReply(contact.id), DEBOUNCE_MS);
     return;
   }
   const entry: PendingTurn = {
     contact,
     opp,
     texts: text ? [text] : [],
-    timer: setTimeout(() => void flushWhatsAppReply(contact.id), DEBOUNCE_MS),
+    timer: setTimeout(() => void flushAgentReply(contact.id), DEBOUNCE_MS),
   };
   pendingTurns.set(contact.id, entry);
 }
 
-async function flushWhatsAppReply(contactId: number): Promise<void> {
+async function flushAgentReply(contactId: number): Promise<void> {
   const entry = pendingTurns.get(contactId);
   if (!entry) return;
   pendingTurns.delete(contactId);
+
+  // Si el canal se apago mientras corria la ventana de debounce, no se genera
+  // ni se envia respuesta por ese canal.
+  if (!(await isChannelEnabled(entry.contact.channel))) {
+    await logEvent('llm', 'skip', `Canal ${entry.contact.channel} desactivado; no se responde a ${entry.contact.wa_id}`);
+    return;
+  }
 
   if (entry.texts.length > 1) {
     await logEvent('llm', 'ok', `Se agruparon ${entry.texts.length} mensajes consecutivos de ${entry.contact.name || entry.contact.wa_id} en un solo turno`);
@@ -364,18 +394,21 @@ async function flushWhatsAppReply(contactId: number): Promise<void> {
   const turn = await generateReply(entry.contact, entry.opp, joined);
 
   if (turn.status === 'ok' && turn.reply) {
+    const tag = outLogTag(entry.contact.channel);
     try {
-      const waId = await sendText(entry.contact.wa_id, turn.reply);
-      await logEvent('whatsapp_out', 'ok', `Respuesta enviada a ${entry.contact.wa_id}`);
-      await saveMessage(entry.opp.id, 'out', 'bot', 'text', turn.reply, null, waId);
+      const msgId = await deliverReply(entry.contact, turn.reply);
+      await logEvent(tag, 'ok', `Respuesta enviada a ${entry.contact.wa_id}`);
+      await saveMessage(entry.opp.id, 'out', 'bot', 'text', turn.reply, null, msgId);
       await bumpStageIfNew(entry.opp);
     } catch (e) {
-      await logEvent('whatsapp_out', 'error', (e as Error).message);
+      await logEvent(tag, 'error', (e as Error).message);
     }
   }
 
   void regenerateSummary(entry.opp.id);
 }
+
+// ---- Canal WhatsApp (webhook de Meta) ---------------------------------------
 
 export async function handleIncomingMessage(msg: IncomingMessage): Promise<void> {
   // Deduplicacion: Meta reintenta webhooks; si ya procesamos este wa_message_id, salimos.
@@ -412,7 +445,109 @@ export async function handleIncomingMessage(msg: IncomingMessage): Promise<void>
 
   // La respuesta no se genera aca: se agenda con debounce para dar tiempo a
   // que lleguen mensajes consecutivos del mismo cliente.
-  scheduleWhatsAppReply(contact, opp, contentForAi);
+  scheduleAgentReply(contact, opp, contentForAi);
+}
+
+// ---- Canal Telegram (long-polling) ------------------------------------------
+
+// Procesa un update de Telegram: mismo pipeline que WhatsApp (upsert de
+// contacto, oportunidad, transcripcion de voz, debounce y respuesta).
+export async function handleTelegramMessage(update: TelegramUpdate): Promise<void> {
+  const m = update.message;
+  if (!m || m.from?.is_bot) return; // se ignoran ediciones, canales y otros bots
+
+  const chatId = m.chat.id;
+  const identifier = `tg:${chatId}`;
+  const messageId = `tg:${chatId}:${m.message_id}`;
+
+  // Deduplicacion: si un reinicio reentrega un update ya procesado, salimos.
+  const dup = await pool.query('SELECT 1 FROM messages WHERE wa_message_id = $1', [messageId]);
+  if (dup.rows.length > 0) return;
+
+  const name =
+    [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ').trim() ||
+    (m.from?.username ? `@${m.from.username}` : null);
+
+  const contact = await upsertContact(identifier, name, 'telegram');
+  const opp = await findOrCreateOpportunity(contact.id);
+  await logEvent('telegram_in', 'ok', `Mensaje entrante de ${contact.name || identifier} (oportunidad ${opp.id})`);
+
+  let contentForAi = m.text || '';
+  let transcription: string | null = null;
+  let displayContent = m.text || '';
+  let msgType = 'text';
+
+  const voice = m.voice || m.audio;
+  if (voice?.file_id) {
+    msgType = 'audio';
+    displayContent = '[Nota de voz]';
+    try {
+      const { buffer, mimeType } = await downloadTelegramFile(voice.file_id);
+      transcription = await transcribeAudio(buffer, voice.mime_type || mimeType);
+      contentForAi = transcription;
+      await logEvent('whisper', 'ok', `Nota de voz de Telegram transcrita: "${transcription.slice(0, 80)}"`);
+    } catch (e) {
+      await logEvent('whisper', 'error', (e as Error).message);
+      contentForAi = '';
+    }
+  } else if (!m.text) {
+    msgType = 'other';
+    displayContent = '[Mensaje no soportado]';
+    contentForAi = '';
+  }
+
+  await saveMessage(opp.id, 'in', 'cliente', msgType, displayContent, transcription, messageId);
+  scheduleAgentReply(contact, opp, contentForAi);
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+// Worker de long-polling: mantiene una peticion abierta a getUpdates y procesa
+// los mensajes. Respeta el interruptor del canal (si Telegram esta apagado en
+// Ajustes, deja de sondear) y espera si no hay token configurado. Corre en un
+// bucle de por vida; los errores hacen backoff sin tumbar el proceso.
+export function startTelegramWorker(): void {
+  let offset = 0;
+  let webhookCleared = false;
+
+  const loop = async (): Promise<void> => {
+    // eslint-disable-next-line no-constant-condition
+    for (;;) {
+      try {
+        if (!(await isChannelEnabled('telegram'))) {
+          webhookCleared = false;
+          await sleep(5000);
+          continue;
+        }
+        const token = await getTelegramToken();
+        if (!token) {
+          await sleep(10000);
+          continue;
+        }
+        if (!webhookCleared) {
+          await deleteTelegramWebhook(token);
+          webhookCleared = true;
+          await logEvent('telegram_in', 'ok', 'Canal Telegram activo (long-polling iniciado)');
+        }
+        const updates = await getTelegramUpdates(token, offset, 30);
+        for (const u of updates) {
+          offset = Math.max(offset, u.update_id + 1);
+          try {
+            await handleTelegramMessage(u);
+          } catch (e) {
+            await logEvent('telegram_in', 'error', (e as Error).message);
+          }
+        }
+      } catch (e) {
+        // Token invalido, red caida o conflicto de webhook: se reintenta con backoff.
+        await logEvent('telegram_in', 'error', (e as Error).message);
+        webhookCleared = false;
+        await sleep(5000);
+      }
+    }
+  };
+
+  void loop();
 }
 
 // ---- Canal web (API publica /v1) --------------------------------------------

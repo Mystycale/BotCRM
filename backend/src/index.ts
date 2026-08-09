@@ -8,6 +8,7 @@ import { webhookRouter } from './routes/webhook';
 import { apiRouter } from './routes/api';
 import { publicApiRouter } from './routes/publicApi';
 import { startResumeWorker } from './services/pause';
+import { startTelegramWorker } from './services/conversation';
 import { initSecurity } from './security/ipGuard';
 import { startSecurityPanel } from './security/panel';
 import { ensureDefaultProvider } from './services/aiProviders';
@@ -60,6 +61,8 @@ async function main(): Promise<void> {
   setIo(io);
 
   startResumeWorker();
+  // Canal Telegram: sondea mensajes por long-polling (se apaga desde Ajustes).
+  startTelegramWorker();
 
   const port = Number(process.env.BACKEND_PORT || 3000);
   server.listen(port, () => {

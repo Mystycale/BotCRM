@@ -1,8 +1,9 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Bot, User, Ban, PauseCircle, Globe } from 'lucide-react';
+import { ArrowLeft, Bot, User, Ban, PauseCircle } from 'lucide-react';
 import { api } from '../api';
 import { getSocket } from '../socket';
+import { CHANNEL_META } from '../modules';
 
 function Bubble({ m }) {
   const isIn = m.direction === 'in';
@@ -129,7 +130,12 @@ export default function ChatPanel({ opportunityId, onBack, backAlwaysVisible = t
         )}
         <div className="min-w-0 flex-1">
           <h2 className="flex items-center gap-1.5 font-bold truncate text-sm sm:text-base">
-            {opp.channel === 'web' && <Globe size={14} className="text-sky-500 shrink-0" aria-label="Canal web" />}
+            {(() => {
+              const meta = CHANNEL_META[opp.channel];
+              if (!meta || opp.channel === 'whatsapp') return null;
+              const Icon = meta.icon;
+              return <Icon size={14} className={`${meta.text} shrink-0`} aria-label={meta.label} />;
+            })()}
             <span className="truncate">{opp.contact_name || opp.wa_id}</span>{' '}
             <span className="text-xs font-normal text-slate-400 shrink-0">· #{opp.id}</span>
           </h2>
